@@ -1,0 +1,66 @@
+use winit::event::{ElementState, Event, KeyboardInput, VirtualKeyCode, WindowEvent};
+use winit::event_loop::{ControlFlow, EventLoop};
+use winit::window::Window;
+
+use ash::{vk, Entry, Instance};
+
+use std::ffi::{c_void, CString};
+use std::ptr;
+
+mod utility;
+mod render;
+mod vk_init;
+use utility::{debug::*, info::*, platform::*};
+use render::*;
+use vk_init::*;
+
+
+pub fn main_loop(event_loop: EventLoop<()>, window: Window) {
+    event_loop.run(move |event, _, control_flow| {
+        match event {
+            Event::WindowEvent { event, .. } => match event {
+                WindowEvent::CloseRequested => {
+                    control_flow.set_exit();
+                }
+
+                WindowEvent::KeyboardInput { input, .. } => match input {
+                    KeyboardInput {
+                        virtual_keycode,
+                        state,
+                        ..
+                    } => match (virtual_keycode, state) {
+                        (Some(VirtualKeyCode::Escape), ElementState::Pressed) => {
+                            dbg!();
+                            control_flow.set_exit();
+                        }
+
+                        _ => {}
+                    },
+                },
+
+                _ => {}
+            },
+
+            Event::MainEventsCleared => {
+                //
+                window.request_redraw();
+            }
+
+            Event::RedrawRequested(_window_id) => {
+                render();
+            }
+
+            _ => (),
+        }
+    })
+}
+
+fn main() {
+    let event_loop = EventLoop::new();
+    let window = init_window(&event_loop);
+
+    let vk = VulkanState::new(&window);
+    main_loop(event_loop, window);
+
+    vk.shut();
+}
