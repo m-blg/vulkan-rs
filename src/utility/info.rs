@@ -7,3 +7,11 @@ pub const WINDOW_HEIGHT: u32 = 600;
 pub const APPLICATION_VERSION: u32 = make_api_version(0, 1, 0, 0);
 pub const ENGINE_VERSION: u32 = make_api_version(0, 1, 0, 0);
 pub const API_VERSION: u32 = make_api_version(0, 1, 0, 0);
+
+pub struct DeviceExtension {
+    pub names: [&'static str; 1],
+}
+
+pub const DEVICE_EXTENSIONS: DeviceExtension = DeviceExtension {
+    names: ["VK_KHR_swapchain\0"],
+};

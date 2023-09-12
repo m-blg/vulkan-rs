@@ -7,4 +7,5 @@ edition = "2021"
 
 [dependencies]
 ash = { version = "0.37.3", features = ["linked"] }
+num = "0.4.1"
 winit = "0.28.6"

@@ -7,6 +7,7 @@ use ash::{vk, Entry, Instance};
 use std::ffi::{c_void, CString};
 use std::ptr;
 
+use crate::utility::tools::str_to_char_array;
 use crate::utility::{debug::*, info::*, platform::*};
 
 pub struct SurfaceState {
@@ -18,7 +19,7 @@ pub struct QueueFamilyIndex {
     present_family: u32,
 }
 
-pub struct SwapChainStuff {
+pub struct SwapChainState {
     swapchain_loader: ash::extensions::khr::Swapchain,
     swapchain: vk::SwapchainKHR,
     swapchain_images: Vec<vk::Image>,
@@ -43,6 +44,8 @@ pub struct VulkanState {
     present_queue: vk::Queue,
 
     surface_state: SurfaceState,
+    swapchain_state: SwapChainState,
+    swapchain_imageviews: Vec<vk::ImageView>,
 }
 
 impl VulkanState {
@@ -50,33 +53,56 @@ impl VulkanState {
         let entry = Entry::linked();
         let instance = create_instance(&entry);
         let (debug_utils, debug_messenger) = setup_debug_utils(&entry, &instance);
-        let pd = pick_physical_device(&instance);
+        let physical_device = pick_physical_device(&instance);
         let surface_state = create_surface(&entry, &instance, window);
-        let (device, queue_family_index) = create_logical_device(
+        let (device, queue_family_index) =
+            create_logical_device(&instance, physical_device, &surface_state);
+        let graphics_queue =
+            unsafe { device.get_device_queue(queue_family_index.graphics_family, 0) };
+        let present_queue =
+            unsafe { device.get_device_queue(queue_family_index.present_family, 0) };
+        let swapchain_state = create_swapchain(
             &instance,
-            pd,
+            &device,
+            physical_device,
             &surface_state,
+            &queue_family_index,
         );
-        let graphics_queue = unsafe {device.get_device_queue(queue_family_index.graphics_family, 0)};
-        let present_queue = unsafe {device.get_device_queue(queue_family_index.present_family, 0)};
+        let swapchain_imageviews = create_image_views(
+            &device,
+            swapchain_state.swapchain_format,
+            &swapchain_state.swapchain_images,
+        );
 
         VulkanState {
             entry,
             instance,
             debug_utils,
             debug_messenger,
-            physical_device: pd,
+            physical_device,
             device,
             graphics_queue,
             present_queue,
 
             surface_state,
+            swapchain_state,
+            swapchain_imageviews,
         }
     }
 
     pub fn shut(self) {
         unsafe {
-            self.surface_state.surface_loader.destroy_surface(self.surface_state.surface, None);
+            for &imageview in self.swapchain_imageviews.iter() {
+                self.device.destroy_image_view(imageview, None);
+            }
+
+            self.swapchain_state
+                .swapchain_loader
+                .destroy_swapchain(self.swapchain_state.swapchain, None);
+
+            self.surface_state
+                .surface_loader
+                .destroy_surface(self.surface_state.surface, None);
             self.device.destroy_device(None);
             if VALIDATION.is_enabled {
                 self.debug_utils
@@ -163,7 +189,7 @@ pub fn check_validation_layer_support(entry: &Entry) -> bool {
     }
     println!("Instance Available Layers: ");
     for layer in layer_properties.iter() {
-        let layer_name = crate::utility::tools::vk_to_string(&layer.layer_name);
+        let layer_name = crate::utility::tools::char_array_to_string(&layer.layer_name);
         println!("\t{}", layer_name);
     }
 
@@ -192,28 +218,32 @@ pub fn create_logical_device(
     let queue_family = find_queue_family(instance, physical_device, surface_state)
         .expect("No sutable queue family found");
 
-        use std::collections::HashSet;
-        let mut unique_queue_families = HashSet::new();
-        unique_queue_families.insert(queue_family.graphics_family);
-        unique_queue_families.insert(queue_family.present_family);
+    use std::collections::HashSet;
+    let mut unique_queue_families = HashSet::new();
+    unique_queue_families.insert(queue_family.graphics_family);
+    unique_queue_families.insert(queue_family.present_family);
 
-        let queue_priorities = [1.0_f32];
-        let mut queue_create_infos = vec![];
-        for &queue_family in unique_queue_families.iter() {
-            let queue_create_info = vk::DeviceQueueCreateInfo {
-                s_type: vk::StructureType::DEVICE_QUEUE_CREATE_INFO,
-                p_next: ptr::null(),
-                flags: vk::DeviceQueueCreateFlags::empty(),
-                queue_family_index: queue_family,
-                p_queue_priorities: queue_priorities.as_ptr(),
-                queue_count: queue_priorities.len() as u32,
-            };
-            queue_create_infos.push(queue_create_info);
-        }
+    let queue_priorities = [1.0_f32];
+    let mut queue_create_infos = vec![];
+    for &queue_family in unique_queue_families.iter() {
+        let queue_create_info = vk::DeviceQueueCreateInfo {
+            s_type: vk::StructureType::DEVICE_QUEUE_CREATE_INFO,
+            p_next: ptr::null(),
+            flags: vk::DeviceQueueCreateFlags::empty(),
+            queue_family_index: queue_family,
+            p_queue_priorities: queue_priorities.as_ptr(),
+            queue_count: queue_priorities.len() as u32,
+        };
+        queue_create_infos.push(queue_create_info);
+    }
 
     let physical_device_features = vk::PhysicalDeviceFeatures {
         ..Default::default() // default just enable no feature.
     };
+
+    let extention_names = DEVICE_EXTENSIONS
+        .names
+        .map(|x| str_to_char_array(x).as_ptr());
 
     let device_create_info = vk::DeviceCreateInfo {
         s_type: vk::StructureType::DEVICE_CREATE_INFO,
@@ -221,8 +251,8 @@ pub fn create_logical_device(
         flags: vk::DeviceCreateFlags::empty(),
         queue_create_info_count: queue_create_infos.len() as u32,
         p_queue_create_infos: queue_create_infos.as_ptr(),
-        enabled_extension_count: 0,
-        pp_enabled_extension_names: ptr::null(),
+        enabled_extension_count: extention_names.len() as u32,
+        pp_enabled_extension_names: extention_names.as_ptr(),
         p_enabled_features: &physical_device_features,
         ..Default::default()
     };
@@ -235,7 +265,6 @@ pub fn create_logical_device(
 
     (device, queue_family)
 }
-
 
 pub fn find_queue_family(
     instance: &ash::Instance,
@@ -307,4 +336,191 @@ pub fn create_surface(
         surface_loader,
         surface,
     }
+}
+
+pub fn create_swapchain(
+    instance: &ash::Instance,
+    device: &ash::Device,
+    physical_device: vk::PhysicalDevice,
+    surface_state: &SurfaceState,
+    queue_family: &QueueFamilyIndex,
+) -> SwapChainState {
+    let swapchain_support = query_swapchain_support(physical_device, surface_state);
+
+    let surface_format = choose_swapchain_format(&swapchain_support.formats);
+    let present_mode = choose_swapchain_present_mode(&swapchain_support.present_modes);
+    let extent = choose_swapchain_extent(&swapchain_support.capabilities);
+
+    let image_count = swapchain_support.capabilities.min_image_count + 1;
+    let image_count = if swapchain_support.capabilities.max_image_count > 0 {
+        image_count.min(swapchain_support.capabilities.max_image_count)
+    } else {
+        image_count
+    };
+
+    let (image_sharing_mode, queue_family_index_count, queue_family_indices) =
+        if queue_family.graphics_family != queue_family.present_family {
+            (
+                vk::SharingMode::CONCURRENT,
+                2,
+                vec![queue_family.graphics_family, queue_family.present_family],
+            )
+        } else {
+            (vk::SharingMode::EXCLUSIVE, 0, vec![])
+        };
+
+    let swapchain_create_info = vk::SwapchainCreateInfoKHR {
+        s_type: vk::StructureType::SWAPCHAIN_CREATE_INFO_KHR,
+        p_next: ptr::null(),
+        flags: vk::SwapchainCreateFlagsKHR::empty(),
+        surface: surface_state.surface,
+        min_image_count: image_count,
+        image_color_space: surface_format.color_space,
+        image_format: surface_format.format,
+        image_extent: extent,
+        image_usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
+        image_sharing_mode,
+        p_queue_family_indices: queue_family_indices.as_ptr(),
+        queue_family_index_count,
+        pre_transform: swapchain_support.capabilities.current_transform,
+        composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
+        present_mode,
+        clipped: vk::TRUE,
+        old_swapchain: vk::SwapchainKHR::null(),
+        image_array_layers: 1,
+    };
+
+    let swapchain_loader = ash::extensions::khr::Swapchain::new(instance, device);
+    let swapchain = unsafe {
+        swapchain_loader
+            .create_swapchain(&swapchain_create_info, None)
+            .expect("Failed to create Swapchain!")
+    };
+
+    let swapchain_images = unsafe {
+        swapchain_loader
+            .get_swapchain_images(swapchain)
+            .expect("Failed to get Swapchain Images.")
+    };
+
+    SwapChainState {
+        swapchain_loader,
+        swapchain,
+        swapchain_images,
+        swapchain_format: surface_format.format,
+        swapchain_extent: extent,
+    }
+}
+
+fn query_swapchain_support(
+    physical_device: vk::PhysicalDevice,
+    surface_stuff: &SurfaceState,
+) -> SwapChainSupportDetail {
+    unsafe {
+        let capabilities = surface_stuff
+            .surface_loader
+            .get_physical_device_surface_capabilities(physical_device, surface_stuff.surface)
+            .expect("Failed to query for surface capabilities.");
+        let formats = surface_stuff
+            .surface_loader
+            .get_physical_device_surface_formats(physical_device, surface_stuff.surface)
+            .expect("Failed to query for surface formats.");
+        let present_modes = surface_stuff
+            .surface_loader
+            .get_physical_device_surface_present_modes(physical_device, surface_stuff.surface)
+            .expect("Failed to query for surface present mode.");
+
+        SwapChainSupportDetail {
+            capabilities,
+            formats,
+            present_modes,
+        }
+    }
+}
+
+fn choose_swapchain_format(available_formats: &Vec<vk::SurfaceFormatKHR>) -> vk::SurfaceFormatKHR {
+    // check if list contains most widely used R8G8B8A8 format with nonlinear color space
+    for available_format in available_formats {
+        if available_format.format == vk::Format::B8G8R8A8_SRGB
+            && available_format.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+        {
+            return available_format.clone();
+        }
+    }
+
+    // return the first format from the list
+    return available_formats.first().unwrap().clone();
+}
+
+fn choose_swapchain_present_mode(
+    available_present_modes: &Vec<vk::PresentModeKHR>,
+) -> vk::PresentModeKHR {
+    for &available_present_mode in available_present_modes.iter() {
+        if available_present_mode == vk::PresentModeKHR::MAILBOX {
+            return available_present_mode;
+        }
+    }
+
+    vk::PresentModeKHR::FIFO
+}
+
+fn choose_swapchain_extent(capabilities: &vk::SurfaceCapabilitiesKHR) -> vk::Extent2D {
+    if capabilities.current_extent.width != u32::max_value() {
+        capabilities.current_extent
+    } else {
+        use num::clamp;
+
+        vk::Extent2D {
+            width: clamp(
+                WINDOW_WIDTH,
+                capabilities.min_image_extent.width,
+                capabilities.max_image_extent.width,
+            ),
+            height: clamp(
+                WINDOW_HEIGHT,
+                capabilities.min_image_extent.height,
+                capabilities.max_image_extent.height,
+            ),
+        }
+    }
+}
+
+fn create_image_views(
+    device: &ash::Device,
+    surface_format: vk::Format,
+    images: &Vec<vk::Image>,
+) -> Vec<vk::ImageView> {
+    let mut swapchain_imageviews = vec![];
+
+    for &image in images.iter() {
+        let imageview_create_info = vk::ImageViewCreateInfo {
+            s_type: vk::StructureType::IMAGE_VIEW_CREATE_INFO,
+            p_next: ptr::null(),
+            flags: vk::ImageViewCreateFlags::empty(),
+            view_type: vk::ImageViewType::TYPE_2D,
+            format: surface_format,
+            components: vk::ComponentMapping {
+                r: vk::ComponentSwizzle::IDENTITY,
+                g: vk::ComponentSwizzle::IDENTITY,
+                b: vk::ComponentSwizzle::IDENTITY,
+                a: vk::ComponentSwizzle::IDENTITY,
+            },
+            subresource_range: vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            image,
+        };
+
+        let imageview = unsafe {
+            device
+                .create_image_view(&imageview_create_info, None)
+                .expect("Failed to create Image View!")
+        };
+        swapchain_imageviews.push(imageview);
+    }
+    swapchain_imageviews
 }

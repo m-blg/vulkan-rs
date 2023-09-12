@@ -90,7 +90,7 @@ pub fn dump_physical_device_info(instance: &Instance, physical_device: vk::Physi
         _ => panic!(),
     };
 
-    let device_name = crate::utility::tools::vk_to_string(&device_properties.device_name);
+    let device_name = crate::utility::tools::char_array_to_string(&device_properties.device_name);
     println!(
         "\tDevice Name: {}, id: {}, type: {}",
         device_name, device_properties.device_id, device_type

@@ -7,13 +7,12 @@ use ash::{vk, Entry, Instance};
 use std::ffi::{c_void, CString};
 use std::ptr;
 
-mod utility;
 mod render;
+mod utility;
 mod vk_init;
-use utility::{debug::*, info::*, platform::*};
 use render::*;
+use utility::{debug::*, info::*, platform::*};
 use vk_init::*;
-
 
 pub fn main_loop(event_loop: EventLoop<()>, window: Window) {
     event_loop.run(move |event, _, control_flow| {
