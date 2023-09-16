@@ -1,56 +1,49 @@
-use winit::event::{ElementState, Event, KeyboardInput, VirtualKeyCode, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::Window;
 
 use ash::{vk, Entry, Instance};
 
 use std::ffi::{c_void, CString};
-use std::path::Path;
 use std::ptr;
 
+use crate::render::{create_command_pool, create_frame_states, FrameState};
 use crate::utility::tools::str_to_char_array;
 use crate::utility::{debug::*, info::*, platform::*};
 
+use crate::pipeline::*;
+use crate::swapchain::*;
+
 pub struct SurfaceState {
-    surface_loader: ash::extensions::khr::Surface,
-    surface: vk::SurfaceKHR,
+    pub surface_loader: ash::extensions::khr::Surface,
+    pub surface: vk::SurfaceKHR,
 }
 pub struct QueueFamilyIndex {
-    graphics_family: u32,
-    present_family: u32,
-}
-
-pub struct SwapChainState {
-    swapchain_loader: ash::extensions::khr::Swapchain,
-    swapchain: vk::SwapchainKHR,
-    swapchain_images: Vec<vk::Image>,
-    swapchain_format: vk::Format,
-    swapchain_extent: vk::Extent2D,
-}
-
-pub struct SwapChainSupportDetail {
-    capabilities: vk::SurfaceCapabilitiesKHR,
-    formats: Vec<vk::SurfaceFormatKHR>,
-    present_modes: Vec<vk::PresentModeKHR>,
+    pub graphics_family: u32,
+    pub present_family: u32,
 }
 
 pub struct VulkanState {
-    entry: Entry,
-    instance: Instance,
-    debug_utils: ash::extensions::ext::DebugUtils,
-    debug_messenger: vk::DebugUtilsMessengerEXT,
-    physical_device: vk::PhysicalDevice,
-    device: ash::Device,
-    graphics_queue: vk::Queue,
-    present_queue: vk::Queue,
+    pub entry: Entry,
+    pub instance: Instance,
+    pub debug_utils: ash::extensions::ext::DebugUtils,
+    pub debug_messenger: vk::DebugUtilsMessengerEXT,
+    pub physical_device: vk::PhysicalDevice,
+    pub device: ash::Device,
+    pub graphics_queue: vk::Queue,
+    pub present_queue: vk::Queue,
 
-    surface_state: SurfaceState,
-    swapchain_state: SwapChainState,
-    swapchain_imageviews: Vec<vk::ImageView>,
+    pub surface: SurfaceState,
+    pub swapchain: SwapChainState,
+    pub swapchain_image_views: Vec<vk::ImageView>,
+    pub swapchain_framebuffers: Vec<vk::Framebuffer>,
 
-    render_pass: vk::RenderPass,
-    pipeline_layout: vk::PipelineLayout,
-    graphics_pipeline: vk::Pipeline,
+    pub render_pass: vk::RenderPass,
+    pub pipeline_layout: vk::PipelineLayout,
+    pub graphics_pipeline: vk::Pipeline,
+
+    pub command_pool: vk::CommandPool,
+    pub frames: Vec<FrameState>,
+    pub current_frame: usize,
 }
 
 impl VulkanState {
@@ -59,29 +52,46 @@ impl VulkanState {
         let instance = create_instance(&entry);
         let (debug_utils, debug_messenger) = setup_debug_utils(&entry, &instance);
         let physical_device = pick_physical_device(&instance);
-        let surface_state = create_surface(&entry, &instance, window);
+        let surface = create_surface(&entry, &instance, window);
         let (device, queue_family_index) =
-            create_logical_device(&instance, physical_device, &surface_state);
+            create_logical_device(&instance, physical_device, &surface);
         let graphics_queue =
             unsafe { device.get_device_queue(queue_family_index.graphics_family, 0) };
         let present_queue =
             unsafe { device.get_device_queue(queue_family_index.present_family, 0) };
-        let swapchain_state = create_swapchain(
+        let swapchain = create_swapchain(
             &instance,
             &device,
             physical_device,
-            &surface_state,
+            &surface,
             &queue_family_index,
         );
-        let swapchain_imageviews = create_image_views(
+        let swapchain_image_views = create_image_views(
             &device,
-            swapchain_state.swapchain_format,
-            &swapchain_state.swapchain_images,
+            swapchain.swapchain_format,
+            &swapchain.swapchain_images,
         );
 
-        let render_pass = create_render_pass(&device, swapchain_state.swapchain_format);
+        let render_pass = create_render_pass(&device, swapchain.swapchain_format);
         let (graphics_pipeline, pipeline_layout) =
-            create_graphics_pipeline(&device, render_pass, swapchain_state.swapchain_extent);
+            create_graphics_pipeline(&device, render_pass, swapchain.swapchain_extent);
+
+        let framebuffers = create_framebuffers(
+            &device,
+            render_pass,
+            &swapchain_image_views,
+            &swapchain.swapchain_extent,
+        );
+
+        let command_pool = create_command_pool(&device, &queue_family_index);
+        let frames = create_frame_states(
+            &device,
+            command_pool,
+            &framebuffers,
+            graphics_pipeline,
+            render_pass,
+            swapchain.swapchain_extent,
+        );
 
         VulkanState {
             entry,
@@ -93,34 +103,55 @@ impl VulkanState {
             graphics_queue,
             present_queue,
 
-            surface_state,
-            swapchain_state,
-            swapchain_imageviews,
+            surface,
+            swapchain,
+            swapchain_image_views,
+            swapchain_framebuffers: framebuffers,
 
             render_pass,
             pipeline_layout,
             graphics_pipeline,
+
+            command_pool,
+            frames,
+            current_frame: 0,
         }
     }
 
-    pub fn shut(self) {
+    pub fn shut(&self) {
         unsafe {
+            self.device.device_wait_idle().unwrap();
+            for i in 0..FrameState::MAX_FRAMES_IN_FLIGHT {
+                self.device
+                    .destroy_semaphore(self.frames[i].image_available_semaphore, None);
+                self.device
+                    .destroy_semaphore(self.frames[i].render_finished_semaphore, None);
+                self.device
+                    .destroy_fence(self.frames[i].in_flight_fence, None);
+            }
+
+            self.device.destroy_command_pool(self.command_pool, None);
+
+            for &framebuffer in self.swapchain_framebuffers.iter() {
+                self.device.destroy_framebuffer(framebuffer, None);
+            }
+
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
             self.device.destroy_render_pass(self.render_pass, None);
 
-            for &imageview in self.swapchain_imageviews.iter() {
+            for &imageview in self.swapchain_image_views.iter() {
                 self.device.destroy_image_view(imageview, None);
             }
 
-            self.swapchain_state
+            self.swapchain
                 .swapchain_loader
-                .destroy_swapchain(self.swapchain_state.swapchain, None);
+                .destroy_swapchain(self.swapchain.swapchain, None);
 
-            self.surface_state
+            self.surface
                 .surface_loader
-                .destroy_surface(self.surface_state.surface, None);
+                .destroy_surface(self.surface.surface, None);
             self.device.destroy_device(None);
             if VALIDATION.is_enabled {
                 self.debug_utils
@@ -128,6 +159,12 @@ impl VulkanState {
             }
             self.instance.destroy_instance(None);
         }
+    }
+}
+
+impl Drop for VulkanState {
+    fn drop(&mut self) {
+        self.shut();
     }
 }
 
@@ -356,467 +393,8 @@ pub fn create_surface(
     }
 }
 
-// @swapchain
-
-pub fn create_swapchain(
-    instance: &ash::Instance,
-    device: &ash::Device,
-    physical_device: vk::PhysicalDevice,
-    surface_state: &SurfaceState,
-    queue_family: &QueueFamilyIndex,
-) -> SwapChainState {
-    let swapchain_support = query_swapchain_support(physical_device, surface_state);
-
-    let surface_format = choose_swapchain_format(&swapchain_support.formats);
-    let present_mode = choose_swapchain_present_mode(&swapchain_support.present_modes);
-    let extent = choose_swapchain_extent(&swapchain_support.capabilities);
-
-    let image_count = swapchain_support.capabilities.min_image_count + 1;
-    let image_count = if swapchain_support.capabilities.max_image_count > 0 {
-        image_count.min(swapchain_support.capabilities.max_image_count)
-    } else {
-        image_count
-    };
-
-    let (image_sharing_mode, queue_family_index_count, queue_family_indices) =
-        if queue_family.graphics_family != queue_family.present_family {
-            (
-                vk::SharingMode::CONCURRENT,
-                2,
-                vec![queue_family.graphics_family, queue_family.present_family],
-            )
-        } else {
-            (vk::SharingMode::EXCLUSIVE, 0, vec![])
-        };
-
-    let swapchain_create_info = vk::SwapchainCreateInfoKHR {
-        s_type: vk::StructureType::SWAPCHAIN_CREATE_INFO_KHR,
-        p_next: ptr::null(),
-        flags: vk::SwapchainCreateFlagsKHR::empty(),
-        surface: surface_state.surface,
-        min_image_count: image_count,
-        image_color_space: surface_format.color_space,
-        image_format: surface_format.format,
-        image_extent: extent,
-        image_usage: vk::ImageUsageFlags::COLOR_ATTACHMENT,
-        image_sharing_mode,
-        p_queue_family_indices: queue_family_indices.as_ptr(),
-        queue_family_index_count,
-        pre_transform: swapchain_support.capabilities.current_transform,
-        composite_alpha: vk::CompositeAlphaFlagsKHR::OPAQUE,
-        present_mode,
-        clipped: vk::TRUE,
-        old_swapchain: vk::SwapchainKHR::null(),
-        image_array_layers: 1,
-    };
-
-    let swapchain_loader = ash::extensions::khr::Swapchain::new(instance, device);
-    let swapchain = unsafe {
-        swapchain_loader
-            .create_swapchain(&swapchain_create_info, None)
-            .expect("Failed to create Swapchain!")
-    };
-
-    let swapchain_images = unsafe {
-        swapchain_loader
-            .get_swapchain_images(swapchain)
-            .expect("Failed to get Swapchain Images.")
-    };
-
-    SwapChainState {
-        swapchain_loader,
-        swapchain,
-        swapchain_images,
-        swapchain_format: surface_format.format,
-        swapchain_extent: extent,
-    }
-}
-
-fn query_swapchain_support(
-    physical_device: vk::PhysicalDevice,
-    surface_stuff: &SurfaceState,
-) -> SwapChainSupportDetail {
-    unsafe {
-        let capabilities = surface_stuff
-            .surface_loader
-            .get_physical_device_surface_capabilities(physical_device, surface_stuff.surface)
-            .expect("Failed to query for surface capabilities.");
-        let formats = surface_stuff
-            .surface_loader
-            .get_physical_device_surface_formats(physical_device, surface_stuff.surface)
-            .expect("Failed to query for surface formats.");
-        let present_modes = surface_stuff
-            .surface_loader
-            .get_physical_device_surface_present_modes(physical_device, surface_stuff.surface)
-            .expect("Failed to query for surface present mode.");
-
-        SwapChainSupportDetail {
-            capabilities,
-            formats,
-            present_modes,
-        }
-    }
-}
-
-fn choose_swapchain_format(available_formats: &Vec<vk::SurfaceFormatKHR>) -> vk::SurfaceFormatKHR {
-    // check if list contains most widely used R8G8B8A8 format with nonlinear color space
-    for available_format in available_formats {
-        if available_format.format == vk::Format::B8G8R8A8_SRGB
-            && available_format.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
-        {
-            return available_format.clone();
-        }
-    }
-
-    // return the first format from the list
-    return available_formats.first().unwrap().clone();
-}
-
-fn choose_swapchain_present_mode(
-    available_present_modes: &Vec<vk::PresentModeKHR>,
-) -> vk::PresentModeKHR {
-    for &available_present_mode in available_present_modes.iter() {
-        if available_present_mode == vk::PresentModeKHR::MAILBOX {
-            return available_present_mode;
-        }
-    }
-
-    vk::PresentModeKHR::FIFO
-}
-
-fn choose_swapchain_extent(capabilities: &vk::SurfaceCapabilitiesKHR) -> vk::Extent2D {
-    if capabilities.current_extent.width != u32::max_value() {
-        capabilities.current_extent
-    } else {
-        use num::clamp;
-
-        vk::Extent2D {
-            width: clamp(
-                WINDOW_WIDTH,
-                capabilities.min_image_extent.width,
-                capabilities.max_image_extent.width,
-            ),
-            height: clamp(
-                WINDOW_HEIGHT,
-                capabilities.min_image_extent.height,
-                capabilities.max_image_extent.height,
-            ),
-        }
-    }
-}
-
-fn create_image_views(
-    device: &ash::Device,
-    surface_format: vk::Format,
-    images: &Vec<vk::Image>,
-) -> Vec<vk::ImageView> {
-    let mut swapchain_imageviews = vec![];
-
-    for &image in images.iter() {
-        let imageview_create_info = vk::ImageViewCreateInfo {
-            s_type: vk::StructureType::IMAGE_VIEW_CREATE_INFO,
-            p_next: ptr::null(),
-            flags: vk::ImageViewCreateFlags::empty(),
-            view_type: vk::ImageViewType::TYPE_2D,
-            format: surface_format,
-            components: vk::ComponentMapping {
-                r: vk::ComponentSwizzle::IDENTITY,
-                g: vk::ComponentSwizzle::IDENTITY,
-                b: vk::ComponentSwizzle::IDENTITY,
-                a: vk::ComponentSwizzle::IDENTITY,
-            },
-            subresource_range: vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            },
-            image,
-        };
-
-        let imageview = unsafe {
-            device
-                .create_image_view(&imageview_create_info, None)
-                .expect("Failed to create Image View!")
-        };
-        swapchain_imageviews.push(imageview);
-    }
-    swapchain_imageviews
-}
-
-// @graphics-pipeline
-
-fn create_graphics_pipeline(
-    device: &ash::Device,
-    render_pass: vk::RenderPass,
-    swapchain_extent: vk::Extent2D,
-) -> (vk::Pipeline, vk::PipelineLayout) {
-    let vert_shader_code = read_shader_code(Path::new("shaders/spv/09-shader-base.vert.spv"));
-    let frag_shader_code = read_shader_code(Path::new("shaders/spv/09-shader-base.frag.spv"));
-
-    let vert_shader_module = create_shader_module(device, vert_shader_code);
-    let frag_shader_module = create_shader_module(device, frag_shader_code);
-
-    let main_function_name = CString::new("main").unwrap(); // the beginning function name in shader code.
-
-    let _shader_stages = [
-        vk::PipelineShaderStageCreateInfo {
-            // Vertex Shader
-            s_type: vk::StructureType::PIPELINE_SHADER_STAGE_CREATE_INFO,
-            p_next: ptr::null(),
-            flags: vk::PipelineShaderStageCreateFlags::empty(),
-            module: vert_shader_module,
-            p_name: main_function_name.as_ptr(),
-            p_specialization_info: ptr::null(),
-            stage: vk::ShaderStageFlags::VERTEX,
-        },
-        vk::PipelineShaderStageCreateInfo {
-            // Fragment Shader
-            s_type: vk::StructureType::PIPELINE_SHADER_STAGE_CREATE_INFO,
-            p_next: ptr::null(),
-            flags: vk::PipelineShaderStageCreateFlags::empty(),
-            module: frag_shader_module,
-            p_name: main_function_name.as_ptr(),
-            p_specialization_info: ptr::null(),
-            stage: vk::ShaderStageFlags::FRAGMENT,
-        },
-    ];
-
-    let vertex_input_state = vk::PipelineVertexInputStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineVertexInputStateCreateFlags::empty(),
-        vertex_binding_description_count: 0,
-        p_vertex_binding_descriptions: ptr::null(),
-        vertex_attribute_description_count: 0,
-        p_vertex_attribute_descriptions: ptr::null(),
-    };
-    let input_assembly_state = vk::PipelineInputAssemblyStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineInputAssemblyStateCreateFlags::empty(),
-        topology: vk::PrimitiveTopology::TRIANGLE_LIST,
-        primitive_restart_enable: vk::FALSE,
-    };
-    // let tessellation_state = vk::PipelineTessellationStateCreateInfo {
-    //     s_type: vk::StructureType::PIPELINE_TESSELLATION_STATE_CREATE_INFO,
-    //     p_next: ptr::null(),
-    //     flags: vk::PipelineTessellationStateCreateFlags::empty(),
-
-    // }
-
-    let viewports = [vk::Viewport {
-        x: 0.0,
-        y: 0.0,
-        width: swapchain_extent.width as f32,
-        height: swapchain_extent.height as f32,
-        min_depth: 0.0,
-        max_depth: 1.0,
-    }];
-    let scissors = [vk::Rect2D {
-        offset: vk::Offset2D { x: 0, y: 0 },
-        extent: swapchain_extent,
-    }];
-    let viewport_state = vk::PipelineViewportStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineViewportStateCreateFlags::empty(),
-        viewport_count: viewports.len() as u32,
-        p_viewports: viewports.as_ptr(),
-        scissor_count: scissors.len() as u32,
-        p_scissors: scissors.as_ptr(),
-    };
-    let rasterization_state = vk::PipelineRasterizationStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineRasterizationStateCreateFlags::empty(),
-        depth_clamp_enable: vk::FALSE,
-        cull_mode: vk::CullModeFlags::BACK,
-        front_face: vk::FrontFace::CLOCKWISE,
-        line_width: 1.0,
-        polygon_mode: vk::PolygonMode::FILL,
-        rasterizer_discard_enable: vk::FALSE,
-        depth_bias_clamp: 0.0,
-        depth_bias_constant_factor: 0.0,
-        depth_bias_enable: vk::FALSE,
-        depth_bias_slope_factor: 0.0,
-    };
-
-    let multisample_state = vk::PipelineMultisampleStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        flags: vk::PipelineMultisampleStateCreateFlags::empty(),
-        p_next: ptr::null(),
-        rasterization_samples: vk::SampleCountFlags::TYPE_1,
-        sample_shading_enable: vk::FALSE,
-        min_sample_shading: 0.0,
-        p_sample_mask: ptr::null(),
-        alpha_to_one_enable: vk::FALSE,
-        alpha_to_coverage_enable: vk::FALSE,
-    };
-
-    let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineDepthStencilStateCreateFlags::empty(),
-        depth_test_enable: vk::FALSE,
-        depth_write_enable: vk::FALSE,
-        ..Default::default()
-    };
-
-    let color_blend_attachment_states = [vk::PipelineColorBlendAttachmentState {
-        blend_enable: vk::FALSE,
-        ..Default::default()
-    }];
-
-    let color_blend_state = vk::PipelineColorBlendStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineColorBlendStateCreateFlags::empty(),
-        logic_op_enable: vk::FALSE,
-        logic_op: vk::LogicOp::COPY,
-        attachment_count: color_blend_attachment_states.len() as u32,
-        p_attachments: color_blend_attachment_states.as_ptr(),
-        blend_constants: [0.0, 0.0, 0.0, 0.0],
-    };
-
-    let dstate = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state = vk::PipelineDynamicStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineDynamicStateCreateFlags::empty(),
-        dynamic_state_count: dstate.len() as u32,
-        p_dynamic_states: dstate.as_ptr(),
-    };
-
-    let pipeline_layout_create_info = vk::PipelineLayoutCreateInfo {
-        s_type: vk::StructureType::PIPELINE_LAYOUT_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineLayoutCreateFlags::empty(),
-        set_layout_count: 0,
-        p_set_layouts: ptr::null(),
-        push_constant_range_count: 0,
-        p_push_constant_ranges: ptr::null(),
-    };
-    let pipeline_layout = unsafe {
-        device
-            .create_pipeline_layout(&pipeline_layout_create_info, None)
-            .expect("Failed to create pipeline layout!")
-    };
-
-    let graphics_pipeline_create_infos = [vk::GraphicsPipelineCreateInfo {
-        s_type: vk::StructureType::GRAPHICS_PIPELINE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineCreateFlags::empty(),
-        stage_count: _shader_stages.len() as u32,
-        p_stages: _shader_stages.as_ptr(),
-        p_vertex_input_state: &vertex_input_state,
-        p_input_assembly_state: &input_assembly_state,
-        p_tessellation_state: ptr::null(),
-        p_viewport_state: &viewport_state,
-        p_rasterization_state: &rasterization_state,
-        p_multisample_state: &multisample_state,
-        p_depth_stencil_state: &depth_stencil_state,
-        p_color_blend_state: &color_blend_state,
-        p_dynamic_state: &dynamic_state,
-        layout: pipeline_layout,
-        render_pass,
-        subpass: 0,
-        base_pipeline_handle: vk::Pipeline::null(),
-        base_pipeline_index: -1,
-    }];
-
-    let graphics_pipelines = unsafe {
-        device
-            .create_graphics_pipelines(
-                vk::PipelineCache::null(),
-                &graphics_pipeline_create_infos,
-                None,
-            )
-            .expect("Failed to create Graphics Pipeline!.")
-    };
-
-    unsafe {
-        device.destroy_shader_module(vert_shader_module, None);
-        device.destroy_shader_module(frag_shader_module, None);
-    }
-
-    (graphics_pipelines[0], pipeline_layout)
-}
-
-fn create_shader_module(device: &ash::Device, code: Vec<u8>) -> vk::ShaderModule {
-    let shader_module_create_info = vk::ShaderModuleCreateInfo {
-        s_type: vk::StructureType::SHADER_MODULE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::ShaderModuleCreateFlags::empty(),
-        code_size: code.len(),
-        p_code: code.as_ptr() as *const u32,
-    };
-
-    unsafe {
-        device
-            .create_shader_module(&shader_module_create_info, None)
-            .expect("Failed to create Shader Module!")
-    }
-}
-
-fn read_shader_code(shader_path: &Path) -> Vec<u8> {
-    use std::fs::File;
-    use std::io::Read;
-
-    let spv_file =
-        File::open(shader_path).expect(&format!("Failed to find spv file at {:?}", shader_path));
-    let bytes_code: Vec<u8> = spv_file.bytes().filter_map(|byte| byte.ok()).collect();
-
-    bytes_code
-}
-
-fn create_render_pass(device: &ash::Device, surface_format: vk::Format) -> vk::RenderPass {
-    let render_pass_attachments = [vk::AttachmentDescription {
-        flags: vk::AttachmentDescriptionFlags::empty(),
-        format: surface_format,
-        samples: vk::SampleCountFlags::TYPE_1,
-        load_op: vk::AttachmentLoadOp::CLEAR,
-        store_op: vk::AttachmentStoreOp::STORE,
-        stencil_load_op: vk::AttachmentLoadOp::DONT_CARE,
-        stencil_store_op: vk::AttachmentStoreOp::DONT_CARE,
-        initial_layout: vk::ImageLayout::UNDEFINED,
-        final_layout: vk::ImageLayout::PRESENT_SRC_KHR,
-    }];
-
-    let color_attachment_ref = vk::AttachmentReference {
-        attachment: 0,
-        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-    };
-
-    let subpasses = [vk::SubpassDescription {
-        flags: vk::SubpassDescriptionFlags::empty(),
-        pipeline_bind_point: vk::PipelineBindPoint::GRAPHICS,
-        input_attachment_count: 0,
-        p_input_attachments: ptr::null(),
-        p_resolve_attachments: ptr::null(),
-        preserve_attachment_count: 0,
-        p_preserve_attachments: ptr::null(),
-        color_attachment_count: 1,
-        p_color_attachments: &color_attachment_ref,
-        p_depth_stencil_attachment: ptr::null(),
-    }];
-    let subpass_dependencies = [];
-
-    let create_info = vk::RenderPassCreateInfo {
-        s_type: vk::StructureType::RENDER_PASS_CREATE_INFO,
-        flags: vk::RenderPassCreateFlags::empty(),
-        p_next: ptr::null(),
-        attachment_count: render_pass_attachments.len() as u32,
-        p_attachments: render_pass_attachments.as_ptr(),
-        subpass_count: subpasses.len() as u32,
-        p_subpasses: subpasses.as_ptr(),
-        dependency_count: subpass_dependencies.len() as u32,
-        p_dependencies: subpass_dependencies.as_ptr(),
-    };
-    unsafe {
-        device
-            .create_render_pass(&create_info, None)
-            .expect("Faile to create render pass")
+impl VulkanState {
+    pub fn print_debug_info(&self) {
+        println!("Framebuffers count: {}", self.swapchain_framebuffers.len());
     }
 }

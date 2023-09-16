@@ -1,3 +1,5 @@
+#![allow(unused_imports)]
+
 use winit::event::{ElementState, Event, KeyboardInput, VirtualKeyCode, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::Window;
@@ -7,14 +9,16 @@ use ash::{vk, Entry, Instance};
 use std::ffi::{c_void, CString};
 use std::ptr;
 
+mod pipeline;
 mod render;
+mod swapchain;
 mod utility;
 mod vk_init;
 use render::*;
 use utility::{debug::*, info::*, platform::*};
 use vk_init::*;
 
-pub fn main_loop(event_loop: EventLoop<()>, window: Window) {
+pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState) {
     event_loop.run(move |event, _, control_flow| {
         match event {
             Event::WindowEvent { event, .. } => match event {
@@ -46,7 +50,17 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window) {
             }
 
             Event::RedrawRequested(_window_id) => {
-                render();
+                render(
+                    &vk.device,
+                    &mut vk.frames[vk.current_frame],
+                    &vk.swapchain,
+                    vk.graphics_pipeline,
+                    vk.graphics_queue,
+                    vk.present_queue,
+                    &vk.swapchain_framebuffers,
+                    vk.render_pass
+                );
+                vk.current_frame = (vk.current_frame + 1) % FrameState::MAX_FRAMES_IN_FLIGHT;
             }
 
             _ => (),
@@ -59,7 +73,8 @@ fn main() {
     let window = init_window(&event_loop);
 
     let vk = VulkanState::new(&window);
-    main_loop(event_loop, window);
+    vk.print_debug_info();
+    main_loop(event_loop, window, vk);
 
-    vk.shut();
+    // vk.shut();
 }
