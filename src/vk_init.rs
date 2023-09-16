@@ -396,5 +396,6 @@ pub fn create_surface(
 impl VulkanState {
     pub fn print_debug_info(&self) {
         println!("Framebuffers count: {}", self.swapchain_framebuffers.len());
+        println!("Swapchain extent: {:?}", self.swapchain.swapchain_extent);
     }
 }

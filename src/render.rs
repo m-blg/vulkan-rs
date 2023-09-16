@@ -11,7 +11,7 @@ pub struct FrameState {
     pub render_finished_semaphore: vk::Semaphore,
 }
 impl FrameState {
-    pub const MAX_FRAMES_IN_FLIGHT: usize = 3;
+    pub const MAX_FRAMES_IN_FLIGHT: usize = 2;
 }
 
 pub fn render(
@@ -101,7 +101,7 @@ pub fn create_command_pool(device: &Device, queue_families: &QueueFamilyIndex) -
     let create_info = vk::CommandPoolCreateInfo {
         s_type: vk::StructureType::COMMAND_POOL_CREATE_INFO,
         p_next: ptr::null(),
-        flags: vk::CommandPoolCreateFlags::empty(),
+        flags: vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
         queue_family_index: queue_families.graphics_family,
     };
 

@@ -61,8 +61,14 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState)
                     vk.render_pass
                 );
                 vk.current_frame = (vk.current_frame + 1) % FrameState::MAX_FRAMES_IN_FLIGHT;
-            }
+            },
 
+            Event::LoopDestroyed => {
+                // unsafe {
+                //     vk.device.device_wait_idle()
+                //         .expect("Failed to wait device idle!")
+                // };
+            },
             _ => (),
         }
     })

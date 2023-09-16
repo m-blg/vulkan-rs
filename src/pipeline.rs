@@ -17,7 +17,7 @@ pub fn create_graphics_pipeline(
 
     let main_function_name = CString::new("main").unwrap(); // the beginning function name in shader code.
 
-    let _shader_stages = [
+    let shader_stages = [
         vk::PipelineShaderStageCreateInfo {
             // Vertex Shader
             s_type: vk::StructureType::PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -112,18 +112,40 @@ pub fn create_graphics_pipeline(
         alpha_to_coverage_enable: vk::FALSE,
     };
 
+    let stencil_state = vk::StencilOpState {
+        fail_op: vk::StencilOp::KEEP,
+        pass_op: vk::StencilOp::KEEP,
+        depth_fail_op: vk::StencilOp::KEEP,
+        compare_op: vk::CompareOp::ALWAYS,
+        compare_mask: 0,
+        write_mask: 0,
+        reference: 0,
+    };
+
     let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo {
         s_type: vk::StructureType::PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         p_next: ptr::null(),
         flags: vk::PipelineDepthStencilStateCreateFlags::empty(),
         depth_test_enable: vk::FALSE,
         depth_write_enable: vk::FALSE,
-        ..Default::default()
+        depth_compare_op: vk::CompareOp::LESS_OR_EQUAL,
+        depth_bounds_test_enable: vk::FALSE,
+        stencil_test_enable: vk::FALSE,
+        front: stencil_state,
+        back: stencil_state,
+        max_depth_bounds: 1.0,
+        min_depth_bounds: 0.0,
     };
 
     let color_blend_attachment_states = [vk::PipelineColorBlendAttachmentState {
         blend_enable: vk::FALSE,
-        ..Default::default()
+        color_write_mask: vk::ColorComponentFlags::RGBA,
+        src_color_blend_factor: vk::BlendFactor::ONE,
+        dst_color_blend_factor: vk::BlendFactor::ZERO,
+        color_blend_op: vk::BlendOp::ADD,
+        src_alpha_blend_factor: vk::BlendFactor::ONE,
+        dst_alpha_blend_factor: vk::BlendFactor::ZERO,
+        alpha_blend_op: vk::BlendOp::ADD,
     }];
 
     let color_blend_state = vk::PipelineColorBlendStateCreateInfo {
@@ -137,14 +159,14 @@ pub fn create_graphics_pipeline(
         blend_constants: [0.0, 0.0, 0.0, 0.0],
     };
 
-    let dstate = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state = vk::PipelineDynamicStateCreateInfo {
-        s_type: vk::StructureType::PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-        p_next: ptr::null(),
-        flags: vk::PipelineDynamicStateCreateFlags::empty(),
-        dynamic_state_count: dstate.len() as u32,
-        p_dynamic_states: dstate.as_ptr(),
-    };
+    // let dstate = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    // let dynamic_state = vk::PipelineDynamicStateCreateInfo {
+    //     s_type: vk::StructureType::PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+    //     p_next: ptr::null(),
+    //     flags: vk::PipelineDynamicStateCreateFlags::empty(),
+    //     dynamic_state_count: dstate.len() as u32,
+    //     p_dynamic_states: dstate.as_ptr(),
+    // };
 
     let pipeline_layout_create_info = vk::PipelineLayoutCreateInfo {
         s_type: vk::StructureType::PIPELINE_LAYOUT_CREATE_INFO,
@@ -165,8 +187,8 @@ pub fn create_graphics_pipeline(
         s_type: vk::StructureType::GRAPHICS_PIPELINE_CREATE_INFO,
         p_next: ptr::null(),
         flags: vk::PipelineCreateFlags::empty(),
-        stage_count: _shader_stages.len() as u32,
-        p_stages: _shader_stages.as_ptr(),
+        stage_count: shader_stages.len() as u32,
+        p_stages: shader_stages.as_ptr(),
         p_vertex_input_state: &vertex_input_state,
         p_input_assembly_state: &input_assembly_state,
         p_tessellation_state: ptr::null(),
@@ -258,7 +280,15 @@ pub fn create_render_pass(device: &ash::Device, surface_format: vk::Format) -> v
         p_color_attachments: &color_attachment_ref,
         p_depth_stencil_attachment: ptr::null(),
     }];
-    let subpass_dependencies = [];
+    let subpass_dependencies = [vk::SubpassDependency {
+            src_subpass: vk::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            dst_stage_mask: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: vk::AccessFlags::empty(),
+            dst_access_mask: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            dependency_flags: vk::DependencyFlags::empty(),
+    }];
 
     let create_info = vk::RenderPassCreateInfo {
         s_type: vk::StructureType::RENDER_PASS_CREATE_INFO,
