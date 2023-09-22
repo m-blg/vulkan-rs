@@ -1,14 +1,21 @@
 #!/usr/bin/python3
 
-import subprocess as sp;
+import subprocess as sp
 import os
 
-shader_src_path = "shaders/src"  
-shader_dst_path = "shaders/spv"  
+shader_src_path = "shaders/src"
+shader_dst_path = "shaders/spv"
 
 if not os.path.exists(shader_dst_path):
     os.mkdir(shader_dst_path)
 
 for shader_name in os.listdir(shader_src_path):
-    print(shader_name, " -> ", shader_name + ".spv") # @debug
-    sp.run(["glslc", os.path.join(shader_src_path, shader_name), "-o", os.path.join(shader_dst_path, shader_name + ".spv")])
+    print(shader_name, " -> ", shader_name + ".spv")  # @debug
+    sp.run(
+        [
+            "glslc",
+            os.path.join(shader_src_path, shader_name),
+            "-o",
+            os.path.join(shader_dst_path, shader_name + ".spv"),
+        ]
+    )

@@ -1,6 +1,7 @@
 use ash::{extensions::khr::Swapchain, vk, Device};
 use std::ptr;
 
+use crate::buffer::{INDICES, VERTICES};
 use crate::swapchain::SwapChainState;
 use crate::vk_init::{QueueFamilyIndex, VulkanState};
 
@@ -60,6 +61,8 @@ impl VulkanState {
             framebuffers[image_index as usize],
             render_pass,
             swapchain.swapchain_extent,
+            self.vertex_buffer,
+            self.index_buffer,
         );
 
         let submit_infos = [vk::SubmitInfo {
@@ -139,6 +142,8 @@ pub fn record_command_buffer(
     framebuffer: vk::Framebuffer,
     render_pass: vk::RenderPass,
     surface_extent: vk::Extent2D,
+    vertex_buffer: vk::Buffer,
+    index_buffer: vk::Buffer,
 ) {
     let command_buffer_begin_info = vk::CommandBufferBeginInfo {
         s_type: vk::StructureType::COMMAND_BUFFER_BEGIN_INFO,
@@ -185,11 +190,11 @@ pub fn record_command_buffer(
             vk::PipelineBindPoint::GRAPHICS,
             graphics_pipeline,
         );
-        // let viewports = [vk::Viewport {
 
-        // }]
-        // device.cmd_set_viewport(command_buffer, 0, viewports);
-        device.cmd_draw(command_buffer, 3, 1, 0, 0);
+        device.cmd_bind_vertex_buffers(command_buffer, 0, &[vertex_buffer], &[0]);
+        device.cmd_bind_index_buffer(command_buffer, index_buffer, 0, vk::IndexType::UINT32);
+        // device.cmd_draw(command_buffer, VERTICES.len() as u32, 1, 0, 0);
+        device.cmd_draw_indexed(command_buffer, INDICES.len() as u32, 1, 0, 0, 0);
 
         device.cmd_end_render_pass(command_buffer);
 
@@ -207,6 +212,8 @@ impl FrameState {
         framebuffer: vk::Framebuffer,
         render_pass: vk::RenderPass,
         surface_extent: vk::Extent2D,
+        vertex_buffer: vk::Buffer,
+        index_buffer: vk::Buffer,
     ) -> Self {
         let allocate_info = vk::CommandBufferAllocateInfo {
             s_type: vk::StructureType::COMMAND_BUFFER_ALLOCATE_INFO,
@@ -227,6 +234,8 @@ impl FrameState {
             framebuffer,
             render_pass,
             surface_extent,
+            vertex_buffer,
+            index_buffer,
         );
         let (in_flight_fence, image_available_semaphore, render_finished_semaphore) =
             create_frame_sync_objects(&device);
@@ -246,6 +255,8 @@ pub fn create_frame_states(
     graphics_pipeline: vk::Pipeline,
     render_pass: vk::RenderPass,
     surface_extent: vk::Extent2D,
+    vertex_buffer: vk::Buffer,
+    index_buffer: vk::Buffer,
 ) -> Vec<FrameState> {
     (0..FrameState::MAX_FRAMES_IN_FLIGHT)
         .map(|i| {
@@ -256,6 +267,8 @@ pub fn create_frame_states(
                 framebuffers[i],
                 render_pass,
                 surface_extent,
+                vertex_buffer,
+                index_buffer,
             )
         })
         .collect()

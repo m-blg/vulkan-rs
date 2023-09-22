@@ -4,13 +4,16 @@ use std::path::Path;
 use std::ffi::{c_void, CString};
 use std::ptr;
 
+use crate::buffer::*;
+
 pub fn create_graphics_pipeline(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     swapchain_extent: vk::Extent2D,
 ) -> (vk::Pipeline, vk::PipelineLayout) {
-    let vert_shader_code = read_shader_code(Path::new("shaders/spv/09-shader-base.vert.spv"));
-    let frag_shader_code = read_shader_code(Path::new("shaders/spv/09-shader-base.frag.spv"));
+    // shaders
+    let vert_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.vert.spv"));
+    let frag_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.frag.spv"));
 
     let vert_shader_module = create_shader_module(device, vert_shader_code);
     let frag_shader_module = create_shader_module(device, frag_shader_code);
@@ -40,14 +43,19 @@ pub fn create_graphics_pipeline(
         },
     ];
 
+    // buffers
+
+    let binding_descriptions = [Vertex::get_binding_description()];
+    let attribute_descriptions = Vertex::get_attribute_descriptions();
+
     let vertex_input_state = vk::PipelineVertexInputStateCreateInfo {
         s_type: vk::StructureType::PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         p_next: ptr::null(),
         flags: vk::PipelineVertexInputStateCreateFlags::empty(),
-        vertex_binding_description_count: 0,
-        p_vertex_binding_descriptions: ptr::null(),
-        vertex_attribute_description_count: 0,
-        p_vertex_attribute_descriptions: ptr::null(),
+        vertex_binding_description_count: binding_descriptions.len() as u32,
+        p_vertex_binding_descriptions: binding_descriptions.as_ptr(),
+        vertex_attribute_description_count: attribute_descriptions.len() as u32,
+        p_vertex_attribute_descriptions: attribute_descriptions.as_ptr(),
     };
     let input_assembly_state = vk::PipelineInputAssemblyStateCreateInfo {
         s_type: vk::StructureType::PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,

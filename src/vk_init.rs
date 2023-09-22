@@ -10,6 +10,7 @@ use crate::render::{create_command_pool, create_frame_states, FrameState};
 use crate::utility::tools::str_to_char_array;
 use crate::utility::{debug::*, info::*, platform::*};
 
+use crate::buffer::*;
 use crate::pipeline::*;
 use crate::swapchain::*;
 
@@ -48,6 +49,11 @@ pub struct VulkanState {
     pub current_frame: usize,
 
     pub is_window_resized: bool,
+
+    pub vertex_buffer: vk::Buffer,
+    pub vertex_buffer_memory: vk::DeviceMemory,
+    pub index_buffer: vk::Buffer,
+    pub index_buffer_memory: vk::DeviceMemory,
 }
 
 impl VulkanState {
@@ -88,6 +94,22 @@ impl VulkanState {
         );
 
         let command_pool = create_command_pool(&device, &queue_family_index);
+
+        let (vertex_buffer, vertex_buffer_memory) = create_vertex_buffer(
+            &instance,
+            &device,
+            physical_device,
+            command_pool,
+            graphics_queue,
+        );
+        let (index_buffer, index_buffer_memory) = create_index_buffer(
+            &instance,
+            &device,
+            physical_device,
+            command_pool,
+            graphics_queue,
+        );
+
         let frames = create_frame_states(
             &device,
             command_pool,
@@ -95,6 +117,8 @@ impl VulkanState {
             graphics_pipeline,
             render_pass,
             swapchain.swapchain_extent,
+            vertex_buffer,
+            index_buffer,
         );
 
         VulkanState {
@@ -123,6 +147,11 @@ impl VulkanState {
             current_frame: 0,
 
             is_window_resized: false,
+
+            vertex_buffer,
+            vertex_buffer_memory,
+            index_buffer,
+            index_buffer_memory,
         }
     }
 
@@ -146,6 +175,11 @@ impl VulkanState {
             self.device.destroy_render_pass(self.render_pass, None);
 
             self.cleanup_swapchain();
+
+            self.device.destroy_buffer(self.vertex_buffer, None);
+            self.device.free_memory(self.vertex_buffer_memory, None);
+            self.device.destroy_buffer(self.index_buffer, None);
+            self.device.free_memory(self.index_buffer_memory, None);
 
             self.surface
                 .surface_loader

@@ -1,4 +1,5 @@
 #![allow(unused_imports)]
+#![feature(offset_of)]
 
 use winit::event::{ElementState, Event, KeyboardInput, VirtualKeyCode, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -9,6 +10,7 @@ use ash::{vk, Entry, Instance};
 use std::ffi::{c_void, CString};
 use std::ptr;
 
+mod buffer;
 mod pipeline;
 mod render;
 mod swapchain;
@@ -72,11 +74,10 @@ pub fn init_window(event_loop: &EventLoop<()>) -> Window {
     winit::window::WindowBuilder::new()
         .with_title(WINDOW_TITLE)
         .with_inner_size(winit::dpi::LogicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
-        // .with_resizable(false)
+        .with_resizable(false)
         .build(event_loop)
         .expect("Failed to create window.")
 }
-
 
 fn main() {
     let event_loop = EventLoop::new();

@@ -280,7 +280,5 @@ impl VulkanState {
             &self.swapchain_image_views,
             &self.swapchain.swapchain_extent,
         );
-        
-        self.print_debug_info(); // @debug
     }
 }
