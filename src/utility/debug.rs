@@ -152,4 +152,3 @@ pub fn dump_physical_device_info(instance: &Instance, physical_device: vk::Physi
         }
     );
 }
-

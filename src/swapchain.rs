@@ -179,38 +179,39 @@ pub fn create_image_views(
     surface_format: vk::Format,
     images: &Vec<vk::Image>,
 ) -> Vec<vk::ImageView> {
-    let mut swapchain_imageviews = vec![];
+    let swapchain_imageviews = images
+        .iter()
+        .map(|&image| {
+            let imageview_create_info = vk::ImageViewCreateInfo {
+                s_type: vk::StructureType::IMAGE_VIEW_CREATE_INFO,
+                p_next: ptr::null(),
+                flags: vk::ImageViewCreateFlags::empty(),
+                view_type: vk::ImageViewType::TYPE_2D,
+                format: surface_format,
+                components: vk::ComponentMapping {
+                    r: vk::ComponentSwizzle::IDENTITY,
+                    g: vk::ComponentSwizzle::IDENTITY,
+                    b: vk::ComponentSwizzle::IDENTITY,
+                    a: vk::ComponentSwizzle::IDENTITY,
+                },
+                subresource_range: vk::ImageSubresourceRange {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    base_mip_level: 0,
+                    level_count: 1,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                },
+                image,
+            };
 
-    for &image in images.iter() {
-        let imageview_create_info = vk::ImageViewCreateInfo {
-            s_type: vk::StructureType::IMAGE_VIEW_CREATE_INFO,
-            p_next: ptr::null(),
-            flags: vk::ImageViewCreateFlags::empty(),
-            view_type: vk::ImageViewType::TYPE_2D,
-            format: surface_format,
-            components: vk::ComponentMapping {
-                r: vk::ComponentSwizzle::IDENTITY,
-                g: vk::ComponentSwizzle::IDENTITY,
-                b: vk::ComponentSwizzle::IDENTITY,
-                a: vk::ComponentSwizzle::IDENTITY,
-            },
-            subresource_range: vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: 0,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            },
-            image,
-        };
-
-        let imageview = unsafe {
-            device
-                .create_image_view(&imageview_create_info, None)
-                .expect("Failed to create Image View!")
-        };
-        swapchain_imageviews.push(imageview);
-    }
+            let imageview = unsafe {
+                device
+                    .create_image_view(&imageview_create_info, None)
+                    .expect("Failed to create Image View!")
+            };
+            imageview
+        })
+        .collect();
     swapchain_imageviews
 }
 
@@ -243,4 +244,43 @@ pub fn create_framebuffers(
             }
         })
         .collect()
+}
+
+impl VulkanState {
+    pub fn recreate_swapchain(&mut self) {
+        unsafe {
+            self.device
+                .device_wait_idle()
+                .expect("Failed to wait device idle!");
+
+            // for frame in self.frames {
+            //     self.device.reset_fences(&[frame.in_flight_fence]);
+            //     self.device.fence
+            // }
+        };
+        self.cleanup_swapchain();
+
+        self.swapchain = create_swapchain(
+            &self.instance,
+            &self.device,
+            self.physical_device,
+            &self.surface,
+            &self.queue_family_index,
+        );
+
+        self.swapchain_image_views = create_image_views(
+            &self.device,
+            self.swapchain.swapchain_format,
+            &self.swapchain.swapchain_images,
+        );
+
+        self.swapchain_framebuffers = create_framebuffers(
+            &self.device,
+            self.render_pass,
+            &self.swapchain_image_views,
+            &self.swapchain.swapchain_extent,
+        );
+        
+        self.print_debug_info(); // @debug
+    }
 }

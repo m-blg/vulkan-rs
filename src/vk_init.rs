@@ -29,6 +29,8 @@ pub struct VulkanState {
     pub debug_messenger: vk::DebugUtilsMessengerEXT,
     pub physical_device: vk::PhysicalDevice,
     pub device: ash::Device,
+
+    pub queue_family_index: QueueFamilyIndex,
     pub graphics_queue: vk::Queue,
     pub present_queue: vk::Queue,
 
@@ -44,6 +46,8 @@ pub struct VulkanState {
     pub command_pool: vk::CommandPool,
     pub frames: Vec<FrameState>,
     pub current_frame: usize,
+
+    pub is_window_resized: bool,
 }
 
 impl VulkanState {
@@ -100,6 +104,8 @@ impl VulkanState {
             debug_messenger,
             physical_device,
             device,
+
+            queue_family_index,
             graphics_queue,
             present_queue,
 
@@ -115,6 +121,8 @@ impl VulkanState {
             command_pool,
             frames,
             current_frame: 0,
+
+            is_window_resized: false,
         }
     }
 
@@ -132,22 +140,12 @@ impl VulkanState {
 
             self.device.destroy_command_pool(self.command_pool, None);
 
-            for &framebuffer in self.swapchain_framebuffers.iter() {
-                self.device.destroy_framebuffer(framebuffer, None);
-            }
-
             self.device.destroy_pipeline(self.graphics_pipeline, None);
             self.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
             self.device.destroy_render_pass(self.render_pass, None);
 
-            for &imageview in self.swapchain_image_views.iter() {
-                self.device.destroy_image_view(imageview, None);
-            }
-
-            self.swapchain
-                .swapchain_loader
-                .destroy_swapchain(self.swapchain.swapchain, None);
+            self.cleanup_swapchain();
 
             self.surface
                 .surface_loader
@@ -158,6 +156,22 @@ impl VulkanState {
                     .destroy_debug_utils_messenger(self.debug_messenger, None);
             }
             self.instance.destroy_instance(None);
+        }
+    }
+
+    pub fn cleanup_swapchain(&self) {
+        unsafe {
+            for &framebuffer in self.swapchain_framebuffers.iter() {
+                self.device.destroy_framebuffer(framebuffer, None);
+            }
+
+            for &imageview in self.swapchain_image_views.iter() {
+                self.device.destroy_image_view(imageview, None);
+            }
+
+            self.swapchain
+                .swapchain_loader
+                .destroy_swapchain(self.swapchain.swapchain, None);
         }
     }
 }
@@ -365,15 +379,6 @@ pub fn find_queue_family(
         }
     }
     Err(())
-}
-
-pub fn init_window(event_loop: &EventLoop<()>) -> Window {
-    winit::window::WindowBuilder::new()
-        .with_title(WINDOW_TITLE)
-        .with_inner_size(winit::dpi::LogicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
-        .with_resizable(false)
-        .build(event_loop)
-        .expect("Failed to create window.")
 }
 
 pub fn create_surface(

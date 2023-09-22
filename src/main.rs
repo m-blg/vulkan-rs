@@ -25,6 +25,9 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState)
                 WindowEvent::CloseRequested => {
                     control_flow.set_exit();
                 }
+                WindowEvent::Resized(size) => {
+                    vk.is_window_resized = true;
+                }
 
                 WindowEvent::KeyboardInput { input, .. } => match input {
                     KeyboardInput {
@@ -50,29 +53,30 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState)
             }
 
             Event::RedrawRequested(_window_id) => {
-                render(
-                    &vk.device,
-                    &mut vk.frames[vk.current_frame],
-                    &vk.swapchain,
-                    vk.graphics_pipeline,
-                    vk.graphics_queue,
-                    vk.present_queue,
-                    &vk.swapchain_framebuffers,
-                    vk.render_pass
-                );
+                vk.render();
                 vk.current_frame = (vk.current_frame + 1) % FrameState::MAX_FRAMES_IN_FLIGHT;
-            },
+            }
 
             Event::LoopDestroyed => {
                 // unsafe {
                 //     vk.device.device_wait_idle()
                 //         .expect("Failed to wait device idle!")
                 // };
-            },
+            }
             _ => (),
         }
     })
 }
+
+pub fn init_window(event_loop: &EventLoop<()>) -> Window {
+    winit::window::WindowBuilder::new()
+        .with_title(WINDOW_TITLE)
+        .with_inner_size(winit::dpi::LogicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT))
+        // .with_resizable(false)
+        .build(event_loop)
+        .expect("Failed to create window.")
+}
+
 
 fn main() {
     let event_loop = EventLoop::new();
