@@ -27,7 +27,7 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState)
                 WindowEvent::CloseRequested => {
                     control_flow.set_exit();
                 }
-                WindowEvent::Resized(size) => {
+                WindowEvent::Resized(_size) => {
                     vk.is_window_resized = true;
                 }
 

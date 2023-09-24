@@ -1,11 +1,17 @@
 use ash::{extensions::khr::Swapchain, vk, Device};
-use std::ptr;
+use glam::*;
+use std::f32::consts::PI;
+use std::{mem, ptr};
 
-use crate::buffer::{INDICES, VERTICES};
+use crate::buffer::*;
 use crate::swapchain::SwapChainState;
 use crate::vk_init::{QueueFamilyIndex, VulkanState};
 
 pub struct FrameState {
+    pub uniform_buffer: vk::Buffer,
+    pub uniform_buffer_memory: vk::DeviceMemory,
+    pub uniform_buffer_mapped: *mut UniformBufferObject,
+
     pub command_buffer: vk::CommandBuffer,
     pub in_flight_fence: vk::Fence,
     pub image_available_semaphore: vk::Semaphore,
@@ -63,6 +69,12 @@ impl VulkanState {
             swapchain.swapchain_extent,
             self.vertex_buffer,
             self.index_buffer,
+        );
+
+        update_uniform_buffers(
+            frame.uniform_buffer_mapped,
+            self.swapchain.swapchain_extent.width as f32,
+            self.swapchain.swapchain_extent.height as f32,
         );
 
         let submit_infos = [vk::SubmitInfo {
@@ -207,6 +219,7 @@ pub fn record_command_buffer(
 impl FrameState {
     pub fn new(
         device: &ash::Device,
+        device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
         command_pool: vk::CommandPool,
         graphics_pipeline: vk::Pipeline,
         framebuffer: vk::Framebuffer,
@@ -215,6 +228,20 @@ impl FrameState {
         vertex_buffer: vk::Buffer,
         index_buffer: vk::Buffer,
     ) -> Self {
+        let size = mem::size_of::<UniformBufferObject>() as u64;
+        let (uniform_buffer, uniform_buffer_memory) = create_buffer(
+            device,
+            size,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            device_memory_properties,
+        );
+        let uniform_buffer_mapped = unsafe {
+            device
+                .map_memory(uniform_buffer_memory, 0, size, vk::MemoryMapFlags::empty())
+                .unwrap() as *mut UniformBufferObject
+        };
+
         let allocate_info = vk::CommandBufferAllocateInfo {
             s_type: vk::StructureType::COMMAND_BUFFER_ALLOCATE_INFO,
             p_next: ptr::null(),
@@ -240,6 +267,10 @@ impl FrameState {
         let (in_flight_fence, image_available_semaphore, render_finished_semaphore) =
             create_frame_sync_objects(&device);
         FrameState {
+            uniform_buffer,
+            uniform_buffer_memory,
+            uniform_buffer_mapped,
+
             command_buffer,
             in_flight_fence,
             image_available_semaphore,
@@ -250,6 +281,7 @@ impl FrameState {
 
 pub fn create_frame_states(
     device: &ash::Device,
+    device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
     command_pool: vk::CommandPool,
     framebuffers: &Vec<vk::Framebuffer>,
     graphics_pipeline: vk::Pipeline,
@@ -262,6 +294,7 @@ pub fn create_frame_states(
         .map(|i| {
             FrameState::new(
                 device,
+                device_memory_properties,
                 command_pool,
                 graphics_pipeline,
                 framebuffers[i],
@@ -304,4 +337,18 @@ pub fn create_frame_sync_objects(device: &Device) -> (vk::Fence, vk::Semaphore, 
             render_finished_semaphore,
         )
     }
+}
+
+pub fn update_uniform_buffers(
+    uniform_buffer_ptr: *mut UniformBufferObject,
+    width: f32,
+    height: f32,
+) {
+    let ubos = [UniformBufferObject {
+        model: Mat4::from_rotation_z(0.5 * PI),
+        view: Mat4::look_at_lh(vec3(0., 0., -1.), vec3(0., 0., 0.), vec3(0., 1., 0.)),
+        proj: Mat4::perspective_lh(0.25 * PI, width / height, 0.1, 10.0),
+    }];
+
+    unsafe { uniform_buffer_ptr.copy_from_nonoverlapping(ubos.as_ptr(), ubos.len()) };
 }

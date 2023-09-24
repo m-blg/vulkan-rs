@@ -1,4 +1,4 @@
-use ash::vk;
+use ash::{vk, Device};
 use std::path::Path;
 
 use std::ffi::{c_void, CString};
@@ -10,7 +10,7 @@ pub fn create_graphics_pipeline(
     device: &ash::Device,
     render_pass: vk::RenderPass,
     swapchain_extent: vk::Extent2D,
-) -> (vk::Pipeline, vk::PipelineLayout) {
+) -> (vk::Pipeline, vk::PipelineLayout, vk::DescriptorSetLayout) {
     // shaders
     let vert_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.vert.spv"));
     let frag_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.frag.spv"));
@@ -176,12 +176,14 @@ pub fn create_graphics_pipeline(
     //     p_dynamic_states: dstate.as_ptr(),
     // };
 
+    let ubo_layouts = [create_descriptor_set_layout(device)];
+
     let pipeline_layout_create_info = vk::PipelineLayoutCreateInfo {
         s_type: vk::StructureType::PIPELINE_LAYOUT_CREATE_INFO,
         p_next: ptr::null(),
         flags: vk::PipelineLayoutCreateFlags::empty(),
-        set_layout_count: 0,
-        p_set_layouts: ptr::null(),
+        set_layout_count: ubo_layouts.len() as u32,
+        p_set_layouts: ubo_layouts.as_ptr(),
         push_constant_range_count: 0,
         p_push_constant_ranges: ptr::null(),
     };
@@ -228,10 +230,10 @@ pub fn create_graphics_pipeline(
         device.destroy_shader_module(frag_shader_module, None);
     }
 
-    (graphics_pipelines[0], pipeline_layout)
+    (graphics_pipelines[0], pipeline_layout, ubo_layouts[0])
 }
 
-pub fn create_shader_module(device: &ash::Device, code: Vec<u8>) -> vk::ShaderModule {
+pub fn create_shader_module(device: &Device, code: Vec<u8>) -> vk::ShaderModule {
     let shader_module_create_info = vk::ShaderModuleCreateInfo {
         s_type: vk::StructureType::SHADER_MODULE_CREATE_INFO,
         p_next: ptr::null(),
@@ -258,7 +260,7 @@ pub fn read_shader_code(shader_path: &Path) -> Vec<u8> {
     bytes_code
 }
 
-pub fn create_render_pass(device: &ash::Device, surface_format: vk::Format) -> vk::RenderPass {
+pub fn create_render_pass(device: &Device, surface_format: vk::Format) -> vk::RenderPass {
     let render_pass_attachments = [vk::AttachmentDescription {
         flags: vk::AttachmentDescriptionFlags::empty(),
         format: surface_format,
@@ -313,5 +315,29 @@ pub fn create_render_pass(device: &ash::Device, surface_format: vk::Format) -> v
         device
             .create_render_pass(&create_info, None)
             .expect("Faile to create render pass")
+    }
+}
+
+pub fn create_descriptor_set_layout(device: &Device) -> vk::DescriptorSetLayout {
+    let ubo_layout_bindings = [vk::DescriptorSetLayoutBinding {
+        binding: 0,
+        descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
+        descriptor_count: 1,
+        stage_flags: vk::ShaderStageFlags::VERTEX,
+        p_immutable_samplers: ptr::null(),
+    }];
+
+    let ubo_layout_create_info = vk::DescriptorSetLayoutCreateInfo {
+        s_type: vk::StructureType::DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        p_next: ptr::null(),
+        flags: vk::DescriptorSetLayoutCreateFlags::empty(),
+        binding_count: ubo_layout_bindings.len() as u32,
+        p_bindings: ubo_layout_bindings.as_ptr(),
+    };
+
+    unsafe {
+        device
+            .create_descriptor_set_layout(&ubo_layout_create_info, None)
+            .expect("Failed to create Descriptor Set Layout!")
     }
 }

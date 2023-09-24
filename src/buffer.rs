@@ -7,8 +7,10 @@ use ash::{
     vk::{self, VertexInputRate},
     Device, Instance,
 };
-use glam::{vec2, vec3, Vec2, Vec3};
+use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 
+#[repr(C)]
+#[derive(Clone, Debug, Copy)]
 pub struct Vertex {
     pub pos: Vec2,
     pub color: Vec3,
@@ -61,7 +63,15 @@ impl Vertex {
     }
 }
 
-fn create_buffer(
+#[repr(C)]
+#[derive(Clone, Debug, Copy)]
+pub struct UniformBufferObject {
+    pub model: Mat4,
+    pub view: Mat4,
+    pub proj: Mat4,
+}
+
+pub fn create_buffer(
     device: &Device,
     size: vk::DeviceSize,
     usage: vk::BufferUsageFlags,
@@ -78,13 +88,13 @@ fn create_buffer(
         queue_family_index_count: 0,
         p_queue_family_indices: ptr::null(),
     };
-    let vertex_buffer = unsafe {
+    let buffer = unsafe {
         device
             .create_buffer(&create_info, None)
             .expect("Failed to create buffer")
     };
 
-    let mem_requirements = unsafe { device.get_buffer_memory_requirements(vertex_buffer) };
+    let mem_requirements = unsafe { device.get_buffer_memory_requirements(buffer) };
 
     let memory_type = 'to: {
         let type_filter = mem_requirements.memory_type_bits;
@@ -107,13 +117,19 @@ fn create_buffer(
         memory_type_index: memory_type,
     };
 
-    let vertex_buffer_memory = unsafe {
+    let buffer_memory = unsafe {
         device
             .allocate_memory(&allocate_info, None)
             .expect("Failed to allocate vertex buffer memory!")
     };
 
-    (vertex_buffer, vertex_buffer_memory)
+    unsafe {
+        device
+            .bind_buffer_memory(buffer, buffer_memory, 0)
+            .expect("Failed to bind Buffer");
+    }
+
+    (buffer, buffer_memory)
 }
 
 fn transfer_data_using_staging_buffer<T: Sized>(
@@ -134,10 +150,6 @@ fn transfer_data_using_staging_buffer<T: Sized>(
         &device_memory_properties,
     );
     unsafe {
-        device
-            .bind_buffer_memory(staging_buffer, staging_buffer_memory, 0)
-            .expect("Failed to bind Buffer");
-
         let data_ptr = device
             .map_memory(
                 staging_buffer_memory,
@@ -240,15 +252,12 @@ fn copy_buffer(
 }
 
 pub fn create_vertex_buffer(
-    instance: &Instance,
     device: &Device,
+    device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
     physical_device: vk::PhysicalDevice,
     command_pool: vk::CommandPool,
     submit_queue: vk::Queue,
 ) -> (vk::Buffer, vk::DeviceMemory) {
-    let device_memory_properties =
-        unsafe { instance.get_physical_device_memory_properties(physical_device) };
-
     let buffer_size = std::mem::size_of_val(&VERTICES) as u64;
     let (vertex_buffer, vertex_buffer_memory) = create_buffer(
         device,
@@ -257,12 +266,6 @@ pub fn create_vertex_buffer(
         vk::MemoryPropertyFlags::DEVICE_LOCAL,
         &device_memory_properties,
     );
-
-    unsafe {
-        device
-            .bind_buffer_memory(vertex_buffer, vertex_buffer_memory, 0)
-            .expect("Failed to bind Buffer");
-    }
 
     transfer_data_using_staging_buffer(
         device,
@@ -277,15 +280,12 @@ pub fn create_vertex_buffer(
 }
 
 pub fn create_index_buffer(
-    instance: &Instance,
     device: &Device,
+    device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
     physical_device: vk::PhysicalDevice,
     command_pool: vk::CommandPool,
     submit_queue: vk::Queue,
 ) -> (vk::Buffer, vk::DeviceMemory) {
-    let device_memory_properties =
-        unsafe { instance.get_physical_device_memory_properties(physical_device) };
-
     let buffer_size = std::mem::size_of_val(&VERTICES) as u64;
     let (index_buffer, index_buffer_memory) = create_buffer(
         device,
@@ -294,12 +294,6 @@ pub fn create_index_buffer(
         vk::MemoryPropertyFlags::DEVICE_LOCAL,
         &device_memory_properties,
     );
-
-    unsafe {
-        device
-            .bind_buffer_memory(index_buffer, index_buffer_memory, 0)
-            .expect("Failed to bind Buffer");
-    }
 
     transfer_data_using_staging_buffer(
         device,

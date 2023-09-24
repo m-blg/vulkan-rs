@@ -28,7 +28,9 @@ pub struct VulkanState {
     pub instance: Instance,
     pub debug_utils: ash::extensions::ext::DebugUtils,
     pub debug_messenger: vk::DebugUtilsMessengerEXT,
+
     pub physical_device: vk::PhysicalDevice,
+    pub device_memory_properties: vk::PhysicalDeviceMemoryProperties,
     pub device: ash::Device,
 
     pub queue_family_index: QueueFamilyIndex,
@@ -41,6 +43,7 @@ pub struct VulkanState {
     pub swapchain_framebuffers: Vec<vk::Framebuffer>,
 
     pub render_pass: vk::RenderPass,
+    pub ubo_layout: vk::DescriptorSetLayout,
     pub pipeline_layout: vk::PipelineLayout,
     pub graphics_pipeline: vk::Pipeline,
 
@@ -83,7 +86,7 @@ impl VulkanState {
         );
 
         let render_pass = create_render_pass(&device, swapchain.swapchain_format);
-        let (graphics_pipeline, pipeline_layout) =
+        let (graphics_pipeline, pipeline_layout, ubo_layout) =
             create_graphics_pipeline(&device, render_pass, swapchain.swapchain_extent);
 
         let framebuffers = create_framebuffers(
@@ -95,16 +98,19 @@ impl VulkanState {
 
         let command_pool = create_command_pool(&device, &queue_family_index);
 
+        let device_memory_properties =
+            unsafe { instance.get_physical_device_memory_properties(physical_device) };
+
         let (vertex_buffer, vertex_buffer_memory) = create_vertex_buffer(
-            &instance,
             &device,
+            &device_memory_properties,
             physical_device,
             command_pool,
             graphics_queue,
         );
         let (index_buffer, index_buffer_memory) = create_index_buffer(
-            &instance,
             &device,
+            &device_memory_properties,
             physical_device,
             command_pool,
             graphics_queue,
@@ -112,6 +118,7 @@ impl VulkanState {
 
         let frames = create_frame_states(
             &device,
+            &device_memory_properties,
             command_pool,
             &framebuffers,
             graphics_pipeline,
@@ -126,7 +133,9 @@ impl VulkanState {
             instance,
             debug_utils,
             debug_messenger,
+
             physical_device,
+            device_memory_properties,
             device,
 
             queue_family_index,
@@ -139,6 +148,7 @@ impl VulkanState {
             swapchain_framebuffers: framebuffers,
 
             render_pass,
+            ubo_layout,
             pipeline_layout,
             graphics_pipeline,
 
@@ -158,18 +168,23 @@ impl VulkanState {
     pub fn shut(&self) {
         unsafe {
             self.device.device_wait_idle().unwrap();
-            for i in 0..FrameState::MAX_FRAMES_IN_FLIGHT {
+            for frame in self.frames.iter() {
                 self.device
-                    .destroy_semaphore(self.frames[i].image_available_semaphore, None);
+                    .destroy_semaphore(frame.image_available_semaphore, None);
                 self.device
-                    .destroy_semaphore(self.frames[i].render_finished_semaphore, None);
-                self.device
-                    .destroy_fence(self.frames[i].in_flight_fence, None);
+                    .destroy_semaphore(frame.render_finished_semaphore, None);
+                self.device.destroy_fence(frame.in_flight_fence, None);
+
+                self.device.unmap_memory(frame.uniform_buffer_memory);
+                self.device.free_memory(frame.uniform_buffer_memory, None);
+                self.device.destroy_buffer(frame.uniform_buffer, None);
             }
 
             self.device.destroy_command_pool(self.command_pool, None);
 
             self.device.destroy_pipeline(self.graphics_pipeline, None);
+            self.device
+                .destroy_descriptor_set_layout(self.ubo_layout, None);
             self.device
                 .destroy_pipeline_layout(self.pipeline_layout, None);
             self.device.destroy_render_pass(self.render_pass, None);
