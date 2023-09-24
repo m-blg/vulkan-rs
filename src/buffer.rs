@@ -254,7 +254,6 @@ fn copy_buffer(
 pub fn create_vertex_buffer(
     device: &Device,
     device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
-    physical_device: vk::PhysicalDevice,
     command_pool: vk::CommandPool,
     submit_queue: vk::Queue,
 ) -> (vk::Buffer, vk::DeviceMemory) {
@@ -282,7 +281,6 @@ pub fn create_vertex_buffer(
 pub fn create_index_buffer(
     device: &Device,
     device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
-    physical_device: vk::PhysicalDevice,
     command_pool: vk::CommandPool,
     submit_queue: vk::Queue,
 ) -> (vk::Buffer, vk::DeviceMemory) {

@@ -343,3 +343,76 @@ pub fn create_descriptor_set_layout(device: &Device) -> vk::DescriptorSetLayout 
             .expect("Failed to create Descriptor Set Layout!")
     }
 }
+
+pub fn create_descriptor_pool(device: &ash::Device, frame_count: usize) -> vk::DescriptorPool {
+    let pool_sizes = [vk::DescriptorPoolSize {
+        ty: vk::DescriptorType::UNIFORM_BUFFER,
+        descriptor_count: frame_count as u32,
+    }];
+
+    let descriptor_pool_create_info = vk::DescriptorPoolCreateInfo {
+        s_type: vk::StructureType::DESCRIPTOR_POOL_CREATE_INFO,
+        p_next: ptr::null(),
+        flags: vk::DescriptorPoolCreateFlags::empty(),
+        max_sets: frame_count as u32,
+        pool_size_count: pool_sizes.len() as u32,
+        p_pool_sizes: pool_sizes.as_ptr(),
+    };
+
+    unsafe {
+        device
+            .create_descriptor_pool(&descriptor_pool_create_info, None)
+            .expect("Failed to create Descriptor Pool!")
+    }
+}
+
+pub fn create_descriptor_sets(
+    device: &ash::Device,
+    descriptor_pool: vk::DescriptorPool,
+    descriptor_set_layout: vk::DescriptorSetLayout,
+    uniform_buffers: &Vec<vk::Buffer>,
+    frame_count: usize,
+) -> Vec<vk::DescriptorSet> {
+    let layouts: Vec<vk::DescriptorSetLayout> = vec![descriptor_set_layout; frame_count];
+
+    let descriptor_set_allocate_info = vk::DescriptorSetAllocateInfo {
+        s_type: vk::StructureType::DESCRIPTOR_SET_ALLOCATE_INFO,
+        p_next: ptr::null(),
+        descriptor_pool,
+        descriptor_set_count: frame_count as u32,
+        p_set_layouts: layouts.as_ptr(),
+    };
+
+    let descriptor_sets = unsafe {
+        device
+            .allocate_descriptor_sets(&descriptor_set_allocate_info)
+            .expect("Failed to allocate descriptor sets!")
+    };
+
+    for (i, &descritptor_set) in descriptor_sets.iter().enumerate() {
+        let descriptor_buffer_info = [vk::DescriptorBufferInfo {
+            buffer: uniform_buffers[i],
+            offset: 0,
+            range: std::mem::size_of::<UniformBufferObject>() as u64,
+        }];
+
+        let descriptor_write_sets = [vk::WriteDescriptorSet {
+            s_type: vk::StructureType::WRITE_DESCRIPTOR_SET,
+            p_next: ptr::null(),
+            dst_set: descritptor_set,
+            dst_binding: 0,
+            dst_array_element: 0,
+            descriptor_count: 1,
+            descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
+            p_image_info: ptr::null(),
+            p_buffer_info: descriptor_buffer_info.as_ptr(),
+            p_texel_buffer_view: ptr::null(),
+        }];
+
+        unsafe {
+            device.update_descriptor_sets(&descriptor_write_sets, &[]);
+        }
+    }
+
+    descriptor_sets
+}

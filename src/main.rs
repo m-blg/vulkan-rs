@@ -9,6 +9,7 @@ use ash::{vk, Entry, Instance};
 
 use std::ffi::{c_void, CString};
 use std::ptr;
+use std::time::Instant;
 
 mod buffer;
 mod pipeline;
@@ -21,7 +22,11 @@ use utility::{debug::*, info::*, platform::*};
 use vk_init::*;
 
 pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState) {
+    let mut prev_time = Instant::now();
     event_loop.run(move |event, _, control_flow| {
+        let time_elapsed = prev_time.elapsed();
+        prev_time = Instant::now();
+        let delta_time = time_elapsed.as_secs_f32();
         match event {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => {
@@ -55,7 +60,7 @@ pub fn main_loop(event_loop: EventLoop<()>, window: Window, mut vk: VulkanState)
             }
 
             Event::RedrawRequested(_window_id) => {
-                vk.render();
+                vk.render(delta_time);
                 vk.current_frame = (vk.current_frame + 1) % FrameState::MAX_FRAMES_IN_FLIGHT;
             }
 

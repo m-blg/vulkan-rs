@@ -1,16 +1,23 @@
 use ash::{extensions::khr::Swapchain, vk, Device};
 use glam::*;
+use itertools::Itertools;
+use soa_derive::StructOfArray;
 use std::f32::consts::PI;
+use std::rc::Rc;
 use std::{mem, ptr};
 
 use crate::buffer::*;
+use crate::pipeline::*;
 use crate::swapchain::SwapChainState;
 use crate::vk_init::{QueueFamilyIndex, VulkanState};
 
+#[derive(StructOfArray)]
 pub struct FrameState {
     pub uniform_buffer: vk::Buffer,
     pub uniform_buffer_memory: vk::DeviceMemory,
     pub uniform_buffer_mapped: *mut UniformBufferObject,
+
+    pub descriptor_set: vk::DescriptorSet,
 
     pub command_buffer: vk::CommandBuffer,
     pub in_flight_fence: vk::Fence,
@@ -21,9 +28,9 @@ impl FrameState {
     pub const MAX_FRAMES_IN_FLIGHT: usize = 2;
 }
 impl VulkanState {
-    pub fn render(&mut self) {
+    pub fn render(&mut self, delta_time: f32) {
         let device: &Device = &self.device;
-        let frame: &mut FrameState = &mut self.frames[self.current_frame];
+        let frame: FrameStateRefMut = self.frames.index_mut(self.current_frame);
         let swapchain: &SwapChainState = &self.swapchain;
         let graphics_pipeline: vk::Pipeline = self.graphics_pipeline;
         let graphics_queue: vk::Queue = self.graphics_queue;
@@ -31,16 +38,16 @@ impl VulkanState {
         let framebuffers: &Vec<vk::Framebuffer> = &self.swapchain_framebuffers;
         let render_pass: vk::RenderPass = self.render_pass;
 
-        let wait_fences = [frame.in_flight_fence];
+        let wait_fences = [*frame.in_flight_fence];
 
         let (image_index, _is_sub_optimal) = unsafe {
             device
-                .wait_for_fences(&[frame.in_flight_fence], true, u64::MAX)
+                .wait_for_fences(&[*frame.in_flight_fence], true, u64::MAX)
                 .expect("Failed to wait for fence");
             let result = swapchain.swapchain_loader.acquire_next_image(
                 swapchain.swapchain,
                 u64::MAX,
-                frame.image_available_semaphore,
+                *frame.image_available_semaphore,
                 vk::Fence::null(),
             );
 
@@ -56,14 +63,16 @@ impl VulkanState {
             }
         };
 
-        let wait_semaphores = [frame.image_available_semaphore];
+        let wait_semaphores = [*frame.image_available_semaphore];
         let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
-        let signal_semaphores = [frame.render_finished_semaphore];
+        let signal_semaphores = [*frame.render_finished_semaphore];
 
         record_command_buffer(
             device,
-            frame.command_buffer,
+            *frame.command_buffer,
             graphics_pipeline,
+            self.pipeline_layout,
+            &[*frame.descriptor_set],
             framebuffers[image_index as usize],
             render_pass,
             swapchain.swapchain_extent,
@@ -72,9 +81,10 @@ impl VulkanState {
         );
 
         update_uniform_buffers(
-            frame.uniform_buffer_mapped,
+            *frame.uniform_buffer_mapped,
             self.swapchain.swapchain_extent.width as f32,
             self.swapchain.swapchain_extent.height as f32,
+            delta_time,
         );
 
         let submit_infos = [vk::SubmitInfo {
@@ -84,7 +94,7 @@ impl VulkanState {
             p_wait_semaphores: wait_semaphores.as_ptr(),
             p_wait_dst_stage_mask: wait_stages.as_ptr(),
             command_buffer_count: 1,
-            p_command_buffers: &frame.command_buffer,
+            p_command_buffers: frame.command_buffer,
             signal_semaphore_count: signal_semaphores.len() as u32,
             p_signal_semaphores: signal_semaphores.as_ptr(),
         }];
@@ -95,7 +105,7 @@ impl VulkanState {
                 .expect("Failed to reset Fence!");
 
             device
-                .queue_submit(graphics_queue, &submit_infos, frame.in_flight_fence)
+                .queue_submit(graphics_queue, &submit_infos, *frame.in_flight_fence)
                 .expect("Failed to execute queue submit.");
         }
 
@@ -151,6 +161,8 @@ pub fn record_command_buffer(
     device: &ash::Device,
     command_buffer: vk::CommandBuffer,
     graphics_pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
+    descriptor_sets: &[vk::DescriptorSet],
     framebuffer: vk::Framebuffer,
     render_pass: vk::RenderPass,
     surface_extent: vk::Extent2D,
@@ -205,7 +217,15 @@ pub fn record_command_buffer(
 
         device.cmd_bind_vertex_buffers(command_buffer, 0, &[vertex_buffer], &[0]);
         device.cmd_bind_index_buffer(command_buffer, index_buffer, 0, vk::IndexType::UINT32);
-        // device.cmd_draw(command_buffer, VERTICES.len() as u32, 1, 0, 0);
+        device.cmd_bind_descriptor_sets(
+            command_buffer,
+            vk::PipelineBindPoint::GRAPHICS,
+            pipeline_layout,
+            0,
+            descriptor_sets,
+            &[],
+        );
+
         device.cmd_draw_indexed(command_buffer, INDICES.len() as u32, 1, 0, 0, 0);
 
         device.cmd_end_render_pass(command_buffer);
@@ -216,95 +236,186 @@ pub fn record_command_buffer(
     }
 }
 
-impl FrameState {
-    pub fn new(
-        device: &ash::Device,
-        device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
-        command_pool: vk::CommandPool,
-        graphics_pipeline: vk::Pipeline,
-        framebuffer: vk::Framebuffer,
-        render_pass: vk::RenderPass,
-        surface_extent: vk::Extent2D,
-        vertex_buffer: vk::Buffer,
-        index_buffer: vk::Buffer,
-    ) -> Self {
-        let size = mem::size_of::<UniformBufferObject>() as u64;
-        let (uniform_buffer, uniform_buffer_memory) = create_buffer(
-            device,
-            size,
-            vk::BufferUsageFlags::UNIFORM_BUFFER,
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-            device_memory_properties,
-        );
-        let uniform_buffer_mapped = unsafe {
-            device
-                .map_memory(uniform_buffer_memory, 0, size, vk::MemoryMapFlags::empty())
-                .unwrap() as *mut UniformBufferObject
-        };
+// impl FrameState {
+//     pub fn new(
+//         device: &ash::Device,
+//         device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
+//         command_pool: vk::CommandPool,
+//         graphics_pipeline: vk::Pipeline,
+//         framebuffer: vk::Framebuffer,
+//         render_pass: vk::RenderPass,
+//         surface_extent: vk::Extent2D,
+//         vertex_buffer: vk::Buffer,
+//         index_buffer: vk::Buffer,
+//     ) -> Self {
+//         let size = mem::size_of::<UniformBufferObject>() as u64;
+//         let (uniform_buffer, uniform_buffer_memory) = create_buffer(
+//             device,
+//             size,
+//             vk::BufferUsageFlags::UNIFORM_BUFFER,
+//             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+//             device_memory_properties,
+//         );
+//         let uniform_buffer_mapped = unsafe {
+//             device
+//                 .map_memory(uniform_buffer_memory, 0, size, vk::MemoryMapFlags::empty())
+//                 .unwrap() as *mut UniformBufferObject
+//         };
 
-        let allocate_info = vk::CommandBufferAllocateInfo {
-            s_type: vk::StructureType::COMMAND_BUFFER_ALLOCATE_INFO,
-            p_next: ptr::null(),
-            command_buffer_count: 1,
-            command_pool,
-            level: vk::CommandBufferLevel::PRIMARY,
-        };
-        let command_buffer = unsafe {
-            device
-                .allocate_command_buffers(&allocate_info)
-                .expect("Failed to allocate command buffer")[0]
-        };
-        record_command_buffer(
-            device,
-            command_buffer,
-            graphics_pipeline,
-            framebuffer,
-            render_pass,
-            surface_extent,
-            vertex_buffer,
-            index_buffer,
-        );
-        let (in_flight_fence, image_available_semaphore, render_finished_semaphore) =
-            create_frame_sync_objects(&device);
-        FrameState {
-            uniform_buffer,
-            uniform_buffer_memory,
-            uniform_buffer_mapped,
+//         let allocate_info = vk::CommandBufferAllocateInfo {
+//             s_type: vk::StructureType::COMMAND_BUFFER_ALLOCATE_INFO,
+//             p_next: ptr::null(),
+//             command_buffer_count: 1,
+//             command_pool,
+//             level: vk::CommandBufferLevel::PRIMARY,
+//         };
+//         let command_buffer = unsafe {
+//             device
+//                 .allocate_command_buffers(&allocate_info)
+//                 .expect("Failed to allocate command buffer")[0]
+//         };
+//         record_command_buffer(
+//             device,
+//             command_buffer,
+//             graphics_pipeline,
+//             framebuffer,
+//             render_pass,
+//             surface_extent,
+//             vertex_buffer,
+//             index_buffer,
+//         );
+//         let (in_flight_fence, image_available_semaphore, render_finished_semaphore) =
+//             create_frame_sync_objects(&device);
+//         FrameState {
+//             uniform_buffer,
+//             uniform_buffer_memory,
+//             uniform_buffer_mapped,
 
-            command_buffer,
-            in_flight_fence,
-            image_available_semaphore,
-            render_finished_semaphore,
-        }
-    }
-}
+//             command_buffer,
+//             in_flight_fence,
+//             image_available_semaphore,
+//             render_finished_semaphore,
+//         }
+//     }
+// }
 
-pub fn create_frame_states(
+// #[allow(unused)]
+// pub fn create_frame_states(
+//     device: &ash::Device,
+//     device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
+//     command_pool: vk::CommandPool,
+//     framebuffers: &Vec<vk::Framebuffer>,
+//     graphics_pipeline: vk::Pipeline,
+//     render_pass: vk::RenderPass,
+//     surface_extent: vk::Extent2D,
+//     vertex_buffer: vk::Buffer,
+//     index_buffer: vk::Buffer,
+// ) -> Vec<FrameState> {
+//     (0..FrameState::MAX_FRAMES_IN_FLIGHT)
+//         .map(|i| {
+//             FrameState::new(
+//                 device,
+//                 device_memory_properties,
+//                 command_pool,
+//                 graphics_pipeline,
+//                 framebuffers[i],
+//                 render_pass,
+//                 surface_extent,
+//                 vertex_buffer,
+//                 index_buffer,
+//             )
+//         })
+//         .collect()
+// }
+
+pub fn create_frame_state_soa(
     device: &ash::Device,
     device_memory_properties: &vk::PhysicalDeviceMemoryProperties,
+    descriptor_pool: vk::DescriptorPool,
+    descriptor_set_layout: vk::DescriptorSetLayout,
     command_pool: vk::CommandPool,
     framebuffers: &Vec<vk::Framebuffer>,
     graphics_pipeline: vk::Pipeline,
+    pipeline_layout: vk::PipelineLayout,
     render_pass: vk::RenderPass,
     surface_extent: vk::Extent2D,
     vertex_buffer: vk::Buffer,
     index_buffer: vk::Buffer,
-) -> Vec<FrameState> {
-    (0..FrameState::MAX_FRAMES_IN_FLIGHT)
-        .map(|i| {
-            FrameState::new(
+) -> FrameStateVec {
+    let size = mem::size_of::<UniformBufferObject>() as u64;
+    let (uniform_buffer, uniform_buffer_memory, uniform_buffer_mapped) = (0
+        ..FrameState::MAX_FRAMES_IN_FLIGHT)
+        .map(|_| {
+            let (uniform_buffer, uniform_buffer_memory) = create_buffer(
                 device,
+                size,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
                 device_memory_properties,
-                command_pool,
-                graphics_pipeline,
-                framebuffers[i],
-                render_pass,
-                surface_extent,
-                vertex_buffer,
-                index_buffer,
-            )
+            );
+            let uniform_buffer_mapped = unsafe {
+                device
+                    .map_memory(uniform_buffer_memory, 0, size, vk::MemoryMapFlags::empty())
+                    .unwrap() as *mut UniformBufferObject
+            };
+            (uniform_buffer, uniform_buffer_memory, uniform_buffer_mapped)
         })
-        .collect()
+        .multiunzip();
+
+    // descriptors
+    let descriptor_set = create_descriptor_sets(
+        device,
+        descriptor_pool,
+        descriptor_set_layout,
+        &uniform_buffer,
+        FrameState::MAX_FRAMES_IN_FLIGHT,
+    );
+
+    // command buffers
+
+    let allocate_info = vk::CommandBufferAllocateInfo {
+        s_type: vk::StructureType::COMMAND_BUFFER_ALLOCATE_INFO,
+        p_next: ptr::null(),
+        command_buffer_count: FrameState::MAX_FRAMES_IN_FLIGHT as u32,
+        command_pool,
+        level: vk::CommandBufferLevel::PRIMARY,
+    };
+    let command_buffer = unsafe {
+        device
+            .allocate_command_buffers(&allocate_info)
+            .expect("Failed to allocate command buffer")
+    };
+    let (in_flight_fence, image_available_semaphore, render_finished_semaphore) = (0
+        ..FrameState::MAX_FRAMES_IN_FLIGHT)
+        .map(|i| {
+            // record_command_buffer(
+            //     device,
+            //     command_buffer[i],
+            //     graphics_pipeline,
+            //     pipeline_layout,
+            //     &descriptor_set,
+            //     framebuffers[i],
+            //     render_pass,
+            //     surface_extent,
+            //     vertex_buffer,
+            //     index_buffer,
+            // );
+            create_frame_sync_objects(&device)
+        })
+        .multiunzip();
+
+    FrameStateVec {
+        uniform_buffer,
+        uniform_buffer_memory,
+        uniform_buffer_mapped,
+
+        descriptor_set,
+
+        command_buffer,
+        in_flight_fence,
+        image_available_semaphore,
+        render_finished_semaphore,
+    }
 }
 
 pub fn create_frame_sync_objects(device: &Device) -> (vk::Fence, vk::Semaphore, vk::Semaphore) {
@@ -339,16 +450,21 @@ pub fn create_frame_sync_objects(device: &Device) -> (vk::Fence, vk::Semaphore, 
     }
 }
 
+static mut t: f32 = 0.;
+
 pub fn update_uniform_buffers(
     uniform_buffer_ptr: *mut UniformBufferObject,
     width: f32,
     height: f32,
+    delta_time: f32,
 ) {
+    unsafe {
+        t += delta_time;
+    }
     let ubos = [UniformBufferObject {
-        model: Mat4::from_rotation_z(0.5 * PI),
+        model: unsafe { Mat4::from_rotation_z(0.5 * PI * t) },
         view: Mat4::look_at_lh(vec3(0., 0., -1.), vec3(0., 0., 0.), vec3(0., 1., 0.)),
         proj: Mat4::perspective_lh(0.25 * PI, width / height, 0.1, 10.0),
     }];
-
     unsafe { uniform_buffer_ptr.copy_from_nonoverlapping(ubos.as_ptr(), ubos.len()) };
 }
