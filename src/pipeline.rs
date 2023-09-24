@@ -12,8 +12,10 @@ pub fn create_graphics_pipeline(
     swapchain_extent: vk::Extent2D,
 ) -> (vk::Pipeline, vk::PipelineLayout, vk::DescriptorSetLayout) {
     // shaders
-    let vert_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.vert.spv"));
-    let frag_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.frag.spv"));
+    // let vert_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.vert.spv"));
+    // let frag_shader_code = read_shader_code(Path::new("shaders/spv/shader-vertexbuffer.frag.spv"));
+    let vert_shader_code = read_shader_code(Path::new("shaders/spv/shader-ubo.vert.spv"));
+    let frag_shader_code = read_shader_code(Path::new("shaders/spv/shader-ubo.frag.spv"));
 
     let vert_shader_module = create_shader_module(device, vert_shader_code);
     let frag_shader_module = create_shader_module(device, frag_shader_code);
