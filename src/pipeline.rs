@@ -75,9 +75,9 @@ pub fn create_graphics_pipeline(
 
     let viewports = [vk::Viewport {
         x: 0.0,
-        y: 0.0,
+        y: swapchain_extent.height as f32,
         width: swapchain_extent.width as f32,
-        height: swapchain_extent.height as f32,
+        height: -(swapchain_extent.height as f32),
         min_depth: 0.0,
         max_depth: 1.0,
     }];
@@ -100,7 +100,7 @@ pub fn create_graphics_pipeline(
         flags: vk::PipelineRasterizationStateCreateFlags::empty(),
         depth_clamp_enable: vk::FALSE,
         cull_mode: vk::CullModeFlags::BACK,
-        front_face: vk::FrontFace::CLOCKWISE,
+        front_face: vk::FrontFace::COUNTER_CLOCKWISE,
         line_width: 1.0,
         polygon_mode: vk::PolygonMode::FILL,
         rasterizer_discard_enable: vk::FALSE,
